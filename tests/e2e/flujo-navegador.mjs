@@ -13,6 +13,7 @@
  *  6. Tidak ada galat konsol selain yang memang diharapkan offline.
  */
 import puppeteer from 'puppeteer-core';
+import { pakaiBahasaIndonesia } from './helper-bahasa.mjs';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 const CHROME = process.env.CHROME;
@@ -40,6 +41,7 @@ const browser = await puppeteer.launch({
 
 try {
   const page = await browser.newPage();
+  await pakaiBahasaIndonesia(page); // UI mengikuti bahasa peramban; kunci ke Indonesia
   await page.setViewport({ width: 390, height: 844 });
 
   const galatKonsol = [];

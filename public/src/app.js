@@ -1,6 +1,15 @@
 // Frontend SPA Controller untuk Sprint 1
 const API_BASE = '/api';
 
+/**
+ * Lapisan bahasa. `t()` selalu mengembalikan teks yang terbaca (kamus aktif ->
+ * kamus Indonesia -> key), jadi tidak pernah muncul "undefined" di layar.
+ * Bahasa dipilih lewat window.AmanahI18n (public/src/i18n.js).
+ */
+const I18n = window.AmanahI18n;
+const t = (key, params) => (I18n ? I18n.t(key, params) : key);
+const langDir = () => (I18n ? I18n.dir() : 'ltr');
+
 const state = {
   token: localStorage.getItem('amanah_token') || null,
   user: null,
@@ -84,6 +93,10 @@ const btnInviteCancel = document.getElementById('btn-invite-cancel');
 const btnMembersClose = document.getElementById('btn-members-close');
 const acceptInviteForm = document.getElementById('accept-invite-form');
 const acceptInviteStatus = document.getElementById('accept-invite-status');
+const btnAcceptInvite = acceptInviteForm?.querySelector('button[type="submit"]');
+const inviteSubmitBtn = document.getElementById('invite-form')?.querySelector('button[type="submit"]');
+const btnMembersTitle = document.getElementById('members-title');
+const langSelect = document.getElementById('lang-select');
 
 async function apiRequest(endpoint, method = 'GET', body = null) {
   const headers = { 'Content-Type': 'application/json' };
@@ -99,7 +112,7 @@ async function apiRequest(endpoint, method = 'GET', body = null) {
 
   const json = await res.json();
   if (!res.ok || !json.success) {
-    throw new Error(json.error || 'Terjadi kesalahan sistem');
+    throw new Error(json.error || t('err.generic'));
   }
   return json.data;
 }
@@ -131,7 +144,45 @@ function wireMembersPanel() {
   if (acceptInviteForm) acceptInviteForm.addEventListener('submit', acceptInvite);
 }
 
+/* ------------------------------------------------------------ bahasa (i18n) */
+
+/**
+ * Isi dropdown bahasa dari daftar yang memang didukung (bukan diketik tangan),
+ * tanda tangani perubahan, lalu terapkan bahasa awal. Semua label statis di
+ * index.html ([data-i18n]) ikut diperbarui oleh I18n.apply().
+ */
+// Label pendek khusus dropdown (di layar ponsel "Bahasa Indonesia" tidak muat).
+const SHORT_LANG_LABEL = {
+  'id': 'Indonesia',
+  'en': 'English',
+  'ar': 'العربية',
+  'zh-Hans': '简体中文'
+};
+
+function wireLanguage() {
+  if (!I18n) return;
+  const active = I18n.init(); // pilihan tersimpan pengguna -> Indonesia (default)
+
+  if (langSelect) {
+    langSelect.innerHTML = I18n.LANGUAGES
+      .map(l => {
+        const label = SHORT_LANG_LABEL[l.code] || l.name;
+        return `<option value="${escapeAttr(l.code)}" title="${escapeAttr(l.name)}"${l.code === active ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+      })
+      .join('');
+    langSelect.value = active;
+    langSelect.addEventListener('change', () => {
+      I18n.setLanguage(langSelect.value);
+      langSelect.value = I18n.getLanguage();
+      // Dilukis ulang karena daftar (unit, notifikasi, anggota) dibuat di JS.
+      renderView();
+      if (state.user) refreshNotifications().catch(() => {});
+    });
+  }
+}
+
 async function init() {
+  wireLanguage();
   wireMembersPanel();
   if (state.token) {
     try {
@@ -195,50 +246,38 @@ function renderBirthDate() {
   if (userBirthDate) userBirthDate.value = profile?.birthDate || '';
   if (!birthDateInfo) return;
   if (profile?.birthDate && profile.age !== null && profile.age !== undefined) {
-    birthDateInfo.textContent = `Usia Anda saat ini ${profile.age} tahun. Notifikasi dengan rentang usia yang cocok akan tampil.`;
+    // Usia tetap angka apa adanya; hanya kata satuannya yang diterjemahkan.
+    birthDateInfo.textContent = t('settings.birthDateFilled', { age: I18n ? I18n.ageLabel(profile.age) : profile.age });
   } else {
-    birthDateInfo.textContent =
-      'Belum diisi: notifikasi yang ditujukan ke rentang usia tertentu tidak akan tampil untuk akun ini.';
+    birthDateInfo.textContent = t('settings.birthDateEmpty');
   }
 }
 
-const INSTITUTION_LABELS = {
-  MASJID: 'Masjid',
-  MUSHOLA: 'Mushola',
-  TPQ: 'TPQ / TPA',
-  TPA: 'TPA',
-  LPQ_OTHER: 'LPQ',
-  MADRASAH_FORMAL_MI: 'Madrasah MI',
-  MADRASAH_FORMAL_MTS: 'Madrasah MTs',
-  MADRASAH_FORMAL_MA: 'Madrasah MA',
-  MADRASAH_DINIYAH_ULA: 'Madrasah Diniyah Ula',
-  MADRASAH_DINIYAH_WUSTHA: 'Madrasah Diniyah Wustha',
-  MADRASAH_DINIYAH_ULYA: 'Madrasah Diniyah Ulya',
-  PESANTREN: 'Pondok Pesantren',
-  COMMUNITY: 'Komunitas Warga',
-  RT_RW: 'RT / RW',
-  SOCIAL_ORGANIZATION: 'Organisasi Sosial',
-  OTHER: 'Lainnya'
-};
-
+/**
+ * Label jenis lembaga: kode kanonis (MASJID, TPQ, ...) tidak pernah diubah,
+ * hanya tampilannya. Kode yang belum punya terjemahan ditampilkan apa adanya
+ * dengan garis bawah diganti spasi.
+ */
 function institutionLabel(code) {
   if (!code) return '';
-  return INSTITUTION_LABELS[code] || code.replace(/_/g, ' ');
+  const key = `institution.${code}`;
+  if (I18n && I18n.has(key)) return t(key);
+  return String(code).replace(/_/g, ' ');
 }
 
 function renderView() {
   if (state.user) {
     authView.classList.add('hidden');
     dashboardView.classList.remove('hidden');
-    userBadge.textContent = state.user.fullName;
-    welcomeMsg.textContent = `Ahlan, ${state.user.fullName}`;
+    userBadge.textContent = t('dash.welcomeNamed', { name: state.user.fullName });
+    welcomeMsg.textContent = t('dash.welcomeNamed', { name: state.user.fullName });
     userInfo.textContent = state.user.email || state.user.phone || '';
     btnBell.classList.remove('hidden');
     renderBell();
 
     // Render daftar unit
     if (state.units.length === 0) {
-      unitsList.innerHTML = `<p class="text-muted">Belum terdaftar di unit lembaga manapun. Daftarkan unit pertama Anda di bawah.</p>`;
+      unitsList.innerHTML = `<p class="text-muted">${escapeHtml(t('units.empty'))}</p>`;
     } else {
       unitsList.innerHTML = state.units.map(u => `
         <div class="unit-card">
@@ -247,10 +286,10 @@ function renderView() {
             <span class="unit-type-tag">${escapeHtml(institutionLabel(u.institution_type))}</span>
           </div>
           <p class="unit-meta">${escapeHtml(u.organization_name || '')}${u.unit_code ? ' &bull; ' + escapeHtml(u.unit_code) : ''}</p>
-          <span class="unit-role-tag">${escapeHtml(u.role_name || u.role_code)}</span>
+          <span class="unit-role-tag">${escapeHtml(roleLabel(u.role_code) || u.role_name || '')}</span>
           ${can(u.unit_id, 'member:view') ? `
             <div class="unit-card-actions">
-              <button type="button" class="btn btn-secondary btn-sm unit-members-btn" data-unit="${escapeAttr(u.unit_id)}">Kelola Anggota</button>
+              <button type="button" class="btn btn-secondary btn-sm unit-members-btn" data-unit="${escapeAttr(u.unit_id)}">${escapeHtml(t('units.manageMembers'))}</button>
             </div>
           ` : ''}
         </div>
@@ -263,7 +302,7 @@ function renderView() {
   } else {
     authView.classList.remove('hidden');
     dashboardView.classList.add('hidden');
-    userBadge.textContent = 'Tamu';
+    userBadge.textContent = t('auth.guest');
     btnBell.classList.add('hidden');
     notifPanel.classList.add('hidden');
     platformPanel.classList.add('hidden');
@@ -323,7 +362,7 @@ registerForm.addEventListener('submit', async (e) => {
 
   try {
     await apiRequest('/auth/register', 'POST', { fullName, email, phone, password });
-    alert('Registrasi berhasil! Silakan masuk.');
+    alert(t('msg.registerSuccess'));
     registerForm.reset();
   } catch (err) {
     alert(err.message);
@@ -355,7 +394,7 @@ createUnitForm.addEventListener('submit', async (e) => {
       institutionType
     });
 
-    alert('Unit berhasil dibuat!');
+    alert(t('msg.unitCreated'));
     createUnitForm.reset();
     await loadProfile();
   } catch (err) {
@@ -373,17 +412,20 @@ function renderBell() {
   const count = state.unreadCount;
   bellCount.textContent = count > 99 ? '99+' : String(count);
   bellCount.classList.toggle('hidden', count === 0);
-  btnBell.setAttribute('aria-label', `Notifikasi, ${count} belum dibaca`);
+  btnBell.setAttribute('aria-label', t('notif.bellAria', { count }));
 }
 
+/**
+ * Tanggal & jam mengikuti bahasa aktif, tetapi zona waktunya tetap zona
+ * perangkat. Bila Intl tidak tersedia, jatuh ke format netral tanpa meledak.
+ */
 function formatDate(iso) {
   if (!iso) return '';
+  if (I18n) return I18n.formatDate(iso);
   try {
-    return new Date(iso).toLocaleString('id-ID', {
-      day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
-    });
+    return new Date(iso).toLocaleString();
   } catch {
-    return iso;
+    return String(iso);
   }
 }
 
@@ -421,9 +463,9 @@ function ageRangeLabel(n) {
   const min = n.min_age ?? null;
   const max = n.max_age ?? null;
   if (min === null && max === null) return '';
-  if (min !== null && max !== null) return `${min}–${max} th`;
-  if (min !== null) return `${min}+ th`;
-  return `≤ ${max} th`;
+  if (min !== null && max !== null) return t('notif.ageRange', { min, max });
+  if (min !== null) return t('notif.ageMin', { min });
+  return t('notif.ageMax', { max });
 }
 
 /** Ringkasan jenis lembaga penerima untuk ditampilkan di daftar. */
@@ -434,8 +476,9 @@ function institutionTypesLabel(n) {
       ? JSON.parse(n.target_institution_types)
       : []);
   if (!list || !list.length) return '';
-  if (list.length <= 2) return list.map(institutionLabel).join(', ');
-  return `${list.slice(0, 2).map(institutionLabel).join(', ')} +${list.length - 2}`;
+  const sep = t('common.listSeparator');
+  if (list.length <= 2) return list.map(institutionLabel).join(sep);
+  return `${list.slice(0, 2).map(institutionLabel).join(sep)} ${t('common.more', { count: list.length - 2 })}`;
 }
 
 function renderNotificationList() {
@@ -444,9 +487,9 @@ function renderNotificationList() {
     : state.notifications;
 
   if (items.length === 0) {
-    notifList.innerHTML = `<p class="text-muted notif-empty">${
-      state.notifFilter === 'unread' ? 'Tidak ada notifikasi baru.' : 'Belum ada riwayat notifikasi.'
-    }</p>`;
+    notifList.innerHTML = `<p class="text-muted notif-empty">${escapeHtml(
+      state.notifFilter === 'unread' ? t('notif.emptyUnread') : t('notif.emptyAll')
+    )}</p>`;
     return;
   }
 
@@ -466,9 +509,9 @@ function renderNotificationList() {
       <div class="notif-item-foot">
         <span class="text-muted small">${escapeHtml(formatDate(n.created_at))}</span>
         <span class="notif-item-actions">
-          ${n.url ? `<a class="btn btn-ghost btn-sm notif-link" href="${escapeAttr(n.url)}" target="_blank" rel="noopener noreferrer">Buka</a>` : ''}
+          ${n.url ? `<a class="btn btn-ghost btn-sm notif-link" href="${escapeAttr(n.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('notif.open'))}</a>` : ''}
           ${pendingRead
-            ? `<button class="btn btn-ghost btn-sm notif-read-btn" data-id="${escapeHtml(n.id)}">Tandai dibaca</button>`
+            ? `<button class="btn btn-ghost btn-sm notif-read-btn" data-id="${escapeHtml(n.id)}">${escapeHtml(t('notif.markRead'))}</button>`
             : `<span class="notif-countdown text-muted small" data-id="${escapeHtml(n.id)}" data-hide-at="${escapeAttr(n.hide_at || '')}">${countdownLabel(n.hide_at)}</span>`}
         </span>
       </div>
@@ -480,12 +523,12 @@ function renderNotificationList() {
 }
 
 function countdownLabel(hideAt) {
-  if (!hideAt) return 'Sudah dibaca';
+  if (!hideAt) return t('notif.read');
   const ms = new Date(hideAt).getTime() - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return 'Menghilang…';
+  if (!Number.isFinite(ms) || ms <= 0) return t('notif.hideSoon');
   const mins = Math.floor(ms / 60000);
   const secs = Math.floor((ms % 60000) / 1000);
-  return mins > 0 ? `Hilang dalam ${mins} menit` : `Hilang dalam ${secs} detik`;
+  return mins > 0 ? t('notif.hideIn', { time: I18n ? I18n.minutesLabel(mins) : `${mins} m` }) : t('notif.hideIn', { time: I18n ? I18n.secondsLabel(secs) : `${secs} s` });
 }
 
 /**
@@ -548,7 +591,7 @@ async function markNotificationRead(id) {
 function renderInstitutionTypeOptions(codes) {
   if (!pnInstitutionOptions) return;
   if (!codes.length) {
-    pnInstitutionOptions.innerHTML = '<span class="text-muted small">Tidak ada pilihan jenis lembaga.</span>';
+    pnInstitutionOptions.innerHTML = `<span class="text-muted small">${escapeHtml(t('maint.noInstitutions'))}</span>`;
     return;
   }
   pnInstitutionOptions.innerHTML = codes.map(code => `
@@ -582,7 +625,7 @@ async function loadDeveloperPanel() {
 
     const regions = json.regions || [];
     regionOptions.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}"></option>`).join('');
-    pnRegion.innerHTML = ['<option value="">Semua pengguna</option>']
+    pnRegion.innerHTML = [`<option value="">${escapeHtml(t('platform.regionAll'))}</option>`]
       .concat(regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`))
       .join('');
 
@@ -592,10 +635,12 @@ async function loadDeveloperPanel() {
       <div class="platform-item${n.status !== 'AKTIF' ? ' is-off' : ''}">
         <div class="notif-item-head">
           <strong>${escapeHtml(n.title)}</strong>
-          <span class="notif-region-tag">${escapeHtml(n.target_region || 'Semua')}</span>
+          <span class="notif-region-tag">${escapeHtml(n.target_region || t('maint.allRegions'))}</span>
           ${institutionTypesLabel(n) ? `<span class="notif-region-tag">${escapeHtml(institutionTypesLabel(n))}</span>` : ''}
         </div>
-        <p class="text-muted small">${escapeHtml(formatDate(n.created_at))} &bull; terkirim ${n.sent_count} &bull; gagal ${n.failed_count} &bull; ${escapeHtml(n.status)}</p>
+        <p class="text-muted small">${escapeHtml(formatDate(n.created_at))} &bull; ${escapeHtml(t('maint.auditCounts', {
+          sent: n.sent_count, failed: n.failed_count, skipped: n.skipped_count ?? 0, invalidated: n.invalidated_count ?? 0
+        }))} &bull; ${escapeHtml(n.status)}</p>
       </div>
     `).join('');
   } catch (err) {
@@ -634,57 +679,57 @@ function renderMaintenanceDiagnostics(s) {
   const push = s.push || {};
   const data = s.data || {};
   const cov = s.coverage || {};
-  const ok = (b) => (b ? '<span class="maint-ok">siap</span>' : '<span class="maint-bad">belum</span>');
+  const ok = (b) => (b ? `<span class="maint-ok">${escapeHtml(t('maint.ready'))}</span>` : `<span class="maint-bad">${escapeHtml(t('maint.notReady'))}</span>`);
 
   view.innerHTML = `
     <div class="maint-grid">
       <div class="maint-card">
-        <h4>Server</h4>
+        <h4>${escapeHtml(t('maint.cardServer'))}</h4>
         <dl class="maint-dl">
-          <dt>Lingkungan</dt><dd>${escapeHtml(server.environment || '-')}</dd>
-          <dt>Waktu server</dt><dd>${escapeHtml(formatDate(server.now))}</dd>
+          <dt>${escapeHtml(t('maint.environment'))}</dt><dd>${escapeHtml(server.environment || '-')}</dd>
+          <dt>${escapeHtml(t('maint.serverTime'))}</dt><dd>${escapeHtml(formatDate(server.now))}</dd>
         </dl>
       </div>
       <div class="maint-card">
-        <h4>Saluran Push</h4>
+        <h4>${escapeHtml(t('maint.cardPush'))}</h4>
         <dl class="maint-dl">
-          <dt>Kunci VAPID</dt><dd>${ok(push.configured)}</dd>
-          <dt>Sidik jari</dt><dd><code>${escapeHtml(push.publicKeyFingerprint || '-')}</code></dd>
-          <dt>Langganan aktif</dt><dd>${push.subscriptionsActive ?? 0}</dd>
-          <dt>Langganan mati</dt><dd>${push.subscriptionsInactive ?? 0}</dd>
-          <dt>Pernah gagal</dt><dd>${push.subscriptionsWithFailures ?? 0}</dd>
-          <dt>Sukses terakhir</dt><dd>${push.lastSuccessAt ? escapeHtml(formatDate(push.lastSuccessAt)) : 'belum ada'}</dd>
+          <dt>${escapeHtml(t('maint.vapidKeys'))}</dt><dd>${ok(push.configured)}</dd>
+          <dt>${escapeHtml(t('maint.fingerprint'))}</dt><dd><code>${escapeHtml(push.publicKeyFingerprint || '-')}</code></dd>
+          <dt>${escapeHtml(t('maint.subsActive'))}</dt><dd>${push.subscriptionsActive ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.subsInactive'))}</dt><dd>${push.subscriptionsInactive ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.subsFailed'))}</dt><dd>${push.subscriptionsWithFailures ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.lastSuccess'))}</dt><dd>${push.lastSuccessAt ? escapeHtml(formatDate(push.lastSuccessAt)) : escapeHtml(t('maint.noneYet'))}</dd>
         </dl>
       </div>
       <div class="maint-card">
-        <h4>Data</h4>
+        <h4>${escapeHtml(t('maint.cardData'))}</h4>
         <dl class="maint-dl">
-          <dt>Pengguna</dt><dd>${data.users ?? 0} <span class="text-muted small">(${data.usersActive ?? 0} aktif)</span></dd>
-          <dt>Unit</dt><dd>${data.units ?? 0}</dd>
-          <dt>Unit berwilayah</dt><dd>${data.unitsWithRegion ?? 0}</dd>
-          <dt>Notifikasi aktif</dt><dd>${data.notificationsActive ?? 0} <span class="text-muted small">/ ${data.notificationsTotal ?? 0}</span></dd>
-          <dt>Terkirim 24 jam</dt><dd>${data.sentLast24h ?? 0}</dd>
-          <dt>Gagal 24 jam</dt><dd>${data.failedLast24h ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.users'))}</dt><dd>${data.users ?? 0} <span class="text-muted small">(${escapeHtml(t('maint.usersActive', { count: data.usersActive ?? 0 }))})</span></dd>
+          <dt>${escapeHtml(t('maint.units'))}</dt><dd>${data.units ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.unitsRegion'))}</dt><dd>${data.unitsWithRegion ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.notifActive'))}</dt><dd>${data.notificationsActive ?? 0} <span class="text-muted small">/ ${data.notificationsTotal ?? 0}</span></dd>
+          <dt>${escapeHtml(t('maint.sent24h'))}</dt><dd>${data.sentLast24h ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.failed24h'))}</dt><dd>${data.failedLast24h ?? 0}</dd>
         </dl>
       </div>
       <div class="maint-card">
-        <h4>Jangkauan</h4>
+        <h4>${escapeHtml(t('maint.cardReach'))}</h4>
         <dl class="maint-dl">
-          <dt>Lewat push</dt><dd>${cov.pushRecipients ?? 0}</dd>
-          <dt>Lewat daftar app</dt><dd>${cov.appRecipients ?? 0}</dd>
-          <dt>Mematikan notifikasi</dt><dd>${cov.optedOut ?? 0}</dd>
-          <dt>Tanpa tanggal lahir</dt><dd>${cov.usersWithoutBirthDate ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.viaPush'))}</dt><dd>${cov.pushRecipients ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.viaApp'))}</dt><dd>${cov.appRecipients ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.optedOut'))}</dt><dd>${cov.optedOut ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.noBirthDate'))}</dt><dd>${cov.usersWithoutBirthDate ?? 0}</dd>
         </dl>
       </div>
     </div>
-    <p class="text-muted small">Migrasi terpasang: ${(s.migrations?.applied || []).length} berkas.</p>
+    <p class="text-muted small">${escapeHtml(t('maint.migrations', { count: (s.migrations?.applied || []).length }))}</p>
   `;
 }
 
 function renderPreviewInstitutionOptions(codes) {
   if (!mpInstitutionOptions) return;
   if (!codes.length) {
-    mpInstitutionOptions.innerHTML = '<span class="text-muted small">Tidak ada pilihan jenis lembaga.</span>';
+    mpInstitutionOptions.innerHTML = `<span class="text-muted small">${escapeHtml(t('maint.noInstitutions'))}</span>`;
     return;
   }
   mpInstitutionOptions.innerHTML = codes.map(code => `
@@ -754,7 +799,7 @@ async function runMaintenancePreview(e) {
   if (minRaw) payload.min_age = Number(minRaw);
   if (maxRaw) payload.max_age = Number(maxRaw);
 
-  maintenancePreviewResult.innerHTML = '<p class="text-muted small">Menghitung...</p>';
+  maintenancePreviewResult.innerHTML = `<p class="text-muted small">${escapeHtml(t('maint.calculating'))}</p>`;
   try {
     const res = await fetch(`${API_BASE}/platform/maintenance/preview`, {
       method: 'POST',
@@ -762,21 +807,21 @@ async function runMaintenancePreview(e) {
       body: JSON.stringify(payload)
     });
     const json = await res.json();
-    if (!res.ok || !json.success) throw new Error(json.error || 'Gagal menghitung penerima');
+    if (!res.ok || !json.success) throw new Error(json.error || t('msg.recipientsFailed'));
     const d = json.data;
     const f = d.filters || {};
     const ageText = f.ageFiltered
-      ? `${f.minAge ?? 0}–${f.maxAge ?? 'tanpa batas'} tahun`
-      : 'semua usia';
+      ? `${f.minAge ?? 0}–${f.maxAge ?? t('platform.agePlaceholder')}`
+      : t('maint.allAges');
     maintenancePreviewResult.innerHTML = `
       <div class="maint-card">
-        <h4>Perkiraan Penerima</h4>
+        <h4>${escapeHtml(t('maint.previewTitle'))}</h4>
         <dl class="maint-dl">
-          <dt>Lewat push</dt><dd>${d.pushRecipients}</dd>
-          <dt>Lewat daftar app</dt><dd>${d.appRecipients}</dd>
-          <dt>Wilayah</dt><dd>${escapeHtml(f.targetRegion || 'Semua')}</dd>
-          <dt>Usia</dt><dd>${escapeHtml(ageText)}</dd>
-          <dt>Jenis lembaga</dt><dd>${escapeHtml((f.targetInstitutionTypes || []).join(', ') || 'Semua')}</dd>
+          <dt>${escapeHtml(t('maint.viaPush'))}</dt><dd>${d.pushRecipients}</dd>
+          <dt>${escapeHtml(t('maint.viaApp'))}</dt><dd>${d.appRecipients}</dd>
+          <dt>${escapeHtml(t('maint.region'))}</dt><dd>${escapeHtml(f.targetRegion || t('maint.allRegions'))}</dd>
+          <dt>${escapeHtml(t('maint.age'))}</dt><dd>${escapeHtml(ageText)}</dd>
+          <dt>${escapeHtml(t('maint.institutionTypes'))}</dt><dd>${escapeHtml((f.targetInstitutionTypes || []).map(institutionLabel).join(t('common.listSeparator')) || t('maint.allRegions'))}</dd>
         </dl>
         ${d.note ? `<p class="maint-warning">${escapeHtml(d.note)}</p>` : ''}
       </div>
@@ -787,11 +832,11 @@ async function runMaintenancePreview(e) {
 }
 
 async function loadMaintenanceAudit() {
-  maintenanceAudit.innerHTML = '<p class="text-muted small">Memuat riwayat...</p>';
+  maintenanceAudit.innerHTML = `<p class="text-muted small">${escapeHtml(t('maint.historyLoading'))}</p>`;
   try {
     const rows = await apiRequest('/platform/maintenance/audit?limit=30');
     if (!rows.length) {
-      maintenanceAudit.innerHTML = '<p class="text-muted small">Belum ada tindakan yang tercatat.</p>';
+      maintenanceAudit.innerHTML = `<p class="text-muted small">${escapeHtml(t('maint.historyEmpty'))}</p>`;
       return;
     }
     maintenanceAudit.innerHTML = rows.map(r => `
@@ -801,12 +846,12 @@ async function loadMaintenanceAudit() {
           <span class="notif-region-tag">${escapeHtml(r.actor_role || '-')}</span>
         </div>
         <p class="text-muted small">
-          ${escapeHtml(formatDate(r.created_at))} &bull; ${escapeHtml(r.actor_name || 'sistem')}
+          ${escapeHtml(t('maint.auditBy', { date: formatDate(r.created_at), name: r.actor_name || t('maint.system') }))}
           ${r.summary ? ' &bull; ' + escapeHtml(r.summary) : ''}
         </p>
-        <p class="text-muted small">
-          terkirim ${r.result_sent} &bull; gagal ${r.result_failed} &bull; dilewati ${r.result_skipped} &bull; dibatalkan ${r.result_invalidated}
-        </p>
+        <p class="text-muted small">${escapeHtml(t('maint.auditCounts', {
+          sent: r.result_sent, failed: r.result_failed, skipped: r.result_skipped, invalidated: r.result_invalidated
+        }))}</p>
       </div>
     `).join('');
   } catch (err) {
@@ -816,7 +861,7 @@ async function loadMaintenanceAudit() {
 
 async function sendMaintenanceTestPush() {
   btnTestPush.disabled = true;
-  maintenanceTestResult.innerHTML = '<p class="text-muted small">Mengirim push uji...</p>';
+  maintenanceTestResult.innerHTML = `<p class="text-muted small">${escapeHtml(t('maint.testPushSending'))}</p>`;
   try {
     const res = await fetch(`${API_BASE}/platform/maintenance/test-push`, {
       method: 'POST',
@@ -824,16 +869,16 @@ async function sendMaintenanceTestPush() {
       body: JSON.stringify({})
     });
     const json = await res.json();
-    if (!res.ok || !json.success) throw new Error(json.error || 'Push uji gagal dikirim');
+    if (!res.ok || !json.success) throw new Error(json.error || t('msg.pushTestFailed'));
     const d = json.data;
     maintenanceTestResult.innerHTML = `
       <div class="maint-card">
-        <h4>Hasil Push Uji</h4>
+        <h4>${escapeHtml(t('maint.testPushResult'))}</h4>
         <dl class="maint-dl">
-          <dt>Perangkat</dt><dd>${d.targeted}</dd>
-          <dt>Berhasil</dt><dd>${d.sent}</dd>
-          <dt>Gagal</dt><dd>${d.failed}</dd>
-          <dt>Dibatalkan</dt><dd>${d.invalidated}</dd>
+          <dt>${escapeHtml(t('maint.devices'))}</dt><dd>${d.targeted}</dd>
+          <dt>${escapeHtml(t('maint.sent'))}</dt><dd>${d.sent}</dd>
+          <dt>${escapeHtml(t('maint.failed'))}</dt><dd>${d.failed}</dd>
+          <dt>${escapeHtml(t('maint.invalidated'))}</dt><dd>${d.invalidated}</dd>
         </dl>
         ${d.warning ? `<p class="maint-warning">${escapeHtml(d.warning)}</p>` : ''}
         ${(d.errors || []).map(e => `<p class="maint-bad small">${escapeHtml(e)}</p>`).join('')}
@@ -865,7 +910,7 @@ async function refreshPushState() {
   if (!pushSupported()) {
     btnPushEnable.classList.add('hidden');
     btnPushDisable.classList.add('hidden');
-    notifPushText.textContent = 'Peramban ini belum mendukung notifikasi push. Notifikasi tetap bisa dibaca di panel ini.';
+    notifPushText.textContent = t('push.unsupported');
     return;
   }
 
@@ -878,21 +923,21 @@ async function refreshPushState() {
   btnPushDisable.classList.toggle('hidden', !subscription);
 
   if (blocked) {
-    notifPushText.textContent = 'Izin notifikasi diblokir. Aktifkan kembali lewat pengaturan situs di peramban.';
+    notifPushText.textContent = t('push.blocked');
   } else if (subscription) {
-    notifPushText.textContent = 'Push aktif di perangkat ini. Pesan platform akan muncul sebagai notifikasi sistem.';
+    notifPushText.textContent = t('push.active');
   } else {
-    notifPushText.textContent = 'Aktifkan notifikasi push agar pesan dari pengelola platform langsung sampai ke perangkat ini.';
+    notifPushText.textContent = t('push.enableHint');
   }
 }
 
 async function enablePush() {
   try {
-    if (!pushSupported()) throw new Error('Peramban tidak mendukung Web Push');
+    if (!pushSupported()) throw new Error(t('push.unsupported'));
 
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') {
-      throw new Error('Izin notifikasi tidak diberikan');
+      throw new Error(t('push.permissionDenied'));
     }
 
     // Kunci publik VAPID: dari server, atau dari <meta> bila disediakan saat build.
@@ -906,7 +951,7 @@ async function enablePush() {
     if (!publicKey) {
       publicKey = document.querySelector('meta[name="vapid-public-key"]')?.content || null;
     }
-    if (!publicKey) throw new Error('Kunci VAPID belum disetel di server');
+    if (!publicKey) throw new Error(t('msg.vapidMissing'));
 
     const registration = await navigator.serviceWorker.ready;
     let subscription = await registration.pushManager.getSubscription();
@@ -921,7 +966,7 @@ async function enablePush() {
     state.pushSubscription = subscription;
     await refreshPushState();
   } catch (err) {
-    alert(`Gagal mengaktifkan push: ${err.message}`);
+    alert(t('msg.pushEnableFailed', { error: err.message }));
     await refreshPushState();
   }
 }
@@ -940,7 +985,7 @@ async function disablePush() {
     state.pushSubscription = null;
     await refreshPushState();
   } catch (err) {
-    alert(`Gagal mematikan push: ${err.message}`);
+    alert(t('msg.pushDisableFailed', { error: err.message }));
   }
 }
 
@@ -988,9 +1033,7 @@ prefPlatformNotif.addEventListener('change', async () => {
       platformNotifications: prefPlatformNotif.checked
     });
     state.preferences = data;
-    alert(prefPlatformNotif.checked
-      ? 'Anda akan menerima notifikasi platform.'
-      : 'Notifikasi platform dimatikan untuk akun ini.');
+    alert(prefPlatformNotif.checked ? t('msg.prefOn') : t('msg.prefOff'));
   } catch (err) {
     prefPlatformNotif.checked = !prefPlatformNotif.checked;
     alert(err.message);
@@ -1010,7 +1053,7 @@ platformForm.addEventListener('submit', async (e) => {
   const hideRaw = pnHide.value.trim();
 
   if (minAgeRaw && maxAgeRaw && Number(minAgeRaw) > Number(maxAgeRaw)) {
-    alert('Usia minimum tidak boleh lebih besar dari usia maksimum.');
+    alert(t('msg.ageMinGreater'));
     return;
   }
 
@@ -1035,15 +1078,20 @@ platformForm.addEventListener('submit', async (e) => {
       body: JSON.stringify(payload)
     });
     const json = await res.json();
-    if (!res.ok || !json.success) throw new Error(json.error || 'Gagal mengirim notifikasi');
+    if (!res.ok || !json.success) throw new Error(json.error || t('msg.notifSendFailed'));
 
     const d = json.delivery || {};
     const ageInfo = (d.minAge !== null && d.minAge !== undefined) || (d.maxAge !== null && d.maxAge !== undefined)
-      ? `\nRentang usia: ${d.minAge ?? 0}–${d.maxAge ?? 'tanpa batas'} tahun`
-      : '\nRentang usia: semua usia';
+      ? t('msg.platformAgesRange', { min: d.minAge ?? 0, max: d.maxAge ?? t('msg.platformAgesOpen') })
+      : t('msg.platformAgesAll');
     alert(
-      `Notifikasi terkirim.\nSasaran: ${d.targeted ?? 0} perangkat${ageInfo}\nBerhasil: ${d.sent ?? 0} | Gagal: ${d.failed ?? 0} | Dilewati: ${d.skipped ?? 0}` +
-      (d.warning ? `\n\n${d.warning}` : '')
+      t('msg.platformSent', {
+        targeted: d.targeted ?? 0,
+        ages: ageInfo,
+        sent: d.sent ?? 0,
+        failed: d.failed ?? 0,
+        skipped: d.skipped ?? 0
+      }) + (d.warning ? `\n\n${d.warning}` : '')
     );
     platformForm.reset();
     pnHide.value = '5';
@@ -1093,21 +1141,38 @@ document.addEventListener('visibilitychange', () => {
  * hanya berpindah lewat serah terima, bukan undangan.
  */
 const INVITABLE_ROLES = [
-  { code: 'KETUA', label: 'Ketua / Kepala' },
-  { code: 'PENGURUS', label: 'Pengurus' },
-  { code: 'BENDAHARA', label: 'Bendahara' },
-  { code: 'SEKRETARIS', label: 'Sekretaris' },
-  { code: 'AUDITOR', label: 'Auditor Unit' },
-  { code: 'GURU_USTAZ', label: 'Guru / Ustaz' },
-  { code: 'WALI', label: 'Wali Murid / Santri' },
-  { code: 'ANGGOTA', label: 'Anggota / Jamaah' }
-];
+  'KETUA',
+  'PENGURUS',
+  'BENDAHARA',
+  'SEKRETARIS',
+  'AUDITOR',
+  'GURU_USTAZ',
+  'WALI',
+  'ANGGOTA'
+].map(code => ({ code, get label() { return roleLabel(code); } }));
 
+/**
+ * Label peran untuk tampilan. Kode peran (KETUA, OWNER, ...) adalah nilai
+ * kanonis yang dipakai server: tidak pernah diterjemahkan, hanya namanya.
+ * Kode yang belum ada di kamus ditampilkan apa adanya, bukan kosong.
+ */
 function roleLabel(code) {
-  const found = INVITABLE_ROLES.find(r => r.code === code);
-  if (found) return found.label;
-  if (code === 'OWNER') return 'Penanggung Jawab';
-  return code || 'Anggota';
+  if (!code) return '';
+  const key = `role.${code}`;
+  if (I18n && I18n.has(key)) return t(key);
+  return String(code).replace(/_/g, ' ');
+}
+
+/**
+ * Label status keanggotaan/undangan. Kode status (ACTIVE, PENDING, RESIGNED)
+ * tetap nilai kanonis di server; hanya tampilannya yang diterjemahkan.
+ */
+function statusLabel(code) {
+  if (!code) return '';
+  if (code === 'ACTIVE') return t('members.statusActive');
+  if (code === 'PENDING') return t('members.statusPending');
+  if (code === 'RESIGNED') return t('members.statusResigned');
+  return String(code);
 }
 
 function unitPermissions(unitId) {
@@ -1151,12 +1216,12 @@ async function openMembersPanel(unitId) {
   if (!unit) return;
   state.membersUnitId = unitId;
   membersPanel.classList.remove('hidden');
-  membersTitle.textContent = `Anggota ${unit.unit_name}`;
+  membersTitle.textContent = t('members.titleNamed', { unit: unit.unit_name });
   setPanelStatus(membersStatus, '');
   setPanelStatus(inviteResult, '');
   inviteForm.classList.add('hidden');
   membersToolbar.classList.toggle('hidden', !can(unitId, 'member:invite'));
-  membersList.innerHTML = '<p class="text-muted small">Memuat anggota...</p>';
+  membersList.innerHTML = `<p class="text-muted small">${escapeHtml(t('members.loading'))}</p>`;
   invitationsList.innerHTML = '';
   membersPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   await loadMembersPanel(unitId);
@@ -1183,7 +1248,7 @@ async function loadMembersPanel(unitId) {
   } catch (err) {
     membersList.innerHTML = '';
     invitationsList.innerHTML = '';
-    setPanelStatus(membersStatus, `Gagal memuat anggota: ${err.message}`, 'error');
+    setPanelStatus(membersStatus, t('msg.membersLoadFailed', { error: err.message }), 'error');
   }
 }
 
@@ -1200,27 +1265,27 @@ function memberActionsHtml(unitId, m) {
   return `
     <div class="member-item-actions">
       ${canAssign ? `
-        <select class="member-role-select" data-membership="${escapeAttr(m.id)}" aria-label="Ubah peran ${escapeAttr(m.fullName)}">
+        <select class="member-role-select" data-membership="${escapeAttr(m.id)}" aria-label="${escapeAttr(t('members.roleChangeAria', { name: m.fullName }))}">
           ${options}
         </select>
       ` : ''}
-      ${canRemove ? `<button type="button" class="btn-danger-sm member-remove-btn" data-membership="${escapeAttr(m.id)}" data-name="${escapeAttr(m.fullName)}">Cabut</button>` : ''}
+      ${canRemove ? `<button type="button" class="btn-danger-sm member-remove-btn" data-membership="${escapeAttr(m.id)}" data-name="${escapeAttr(m.fullName)}">${escapeHtml(t('members.remove'))}</button>` : ''}
     </div>
   `;
 }
 
 function renderMembers(unitId) {
   if (!state.membersData.length) {
-    membersList.innerHTML = '<p class="text-muted small">Belum ada anggota lain di unit ini.</p>';
+    membersList.innerHTML = `<p class="text-muted small">${escapeHtml(t('members.empty'))}</p>`;
     return;
   }
   membersList.innerHTML = state.membersData.map(m => `
     <div class="member-item">
       <div class="member-item-head">
-        <strong>${escapeHtml(m.fullName || 'Tanpa nama')}</strong>
+        <strong>${escapeHtml(m.fullName || t('members.noName'))}</strong>
         <span class="member-role-tag${m.status !== 'ACTIVE' ? ' is-off' : ''}">${escapeHtml(roleLabel(m.roleCode))}</span>
       </div>
-      <p class="text-muted small">${escapeHtml(m.status || 'ACTIVE')}${m.joinedAt ? ' &bull; bergabung ' + escapeHtml(formatDate(m.joinedAt)) : ''}</p>
+      <p class="text-muted small">${escapeHtml(statusLabel(m.status || 'ACTIVE'))}${m.joinedAt ? ' &bull; ' + escapeHtml(t('members.joined', { date: formatDate(m.joinedAt) })) : ''}</p>
       ${memberActionsHtml(unitId, m)}
     </div>
   `).join('');
@@ -1236,7 +1301,7 @@ function renderMembers(unitId) {
 function renderInvitations(unitId) {
   const canRevoke = can(unitId, 'member:invite');
   if (!state.invitationsData.length) {
-    invitationsList.innerHTML = '<p class="text-muted small">Belum ada undangan.</p>';
+    invitationsList.innerHTML = `<p class="text-muted small">${escapeHtml(t('members.invitationsEmpty'))}</p>`;
     return;
   }
   invitationsList.innerHTML = state.invitationsData.map(i => {
@@ -1245,13 +1310,13 @@ function renderInvitations(unitId) {
       <div class="member-item">
         <div class="member-item-head">
           <strong>${escapeHtml(i.email_normalized || '-')}</strong>
-          <span class="member-role-tag ${pending ? 'is-pending' : 'is-off'}">${escapeHtml(roleLabel(i.role_code))} &bull; ${escapeHtml(i.status)}</span>
+          <span class="member-role-tag ${pending ? 'is-pending' : 'is-off'}">${escapeHtml(roleLabel(i.role_code))} &bull; ${escapeHtml(statusLabel(i.status))}</span>
         </div>
         <p class="text-muted small">
-          ${escapeHtml(formatDate(i.created_at))} &bull; kedaluwarsa ${escapeHtml(formatDate(i.expires_at))}
-          ${i.inviter_name ? ' &bull; oleh ' + escapeHtml(i.inviter_name) : ''}
+          ${escapeHtml(formatDate(i.created_at))} &bull; ${escapeHtml(t('members.expires', { date: formatDate(i.expires_at) }))}
+          ${i.inviter_name ? ' &bull; ' + escapeHtml(t('members.by', { name: i.inviter_name })) : ''}
         </p>
-        ${pending && canRevoke ? `<div class="member-item-actions"><button type="button" class="btn-danger-sm invite-revoke-btn" data-invitation="${escapeAttr(i.id)}">Cabut undangan</button></div>` : ''}
+        ${pending && canRevoke ? `<div class="member-item-actions"><button type="button" class="btn-danger-sm invite-revoke-btn" data-invitation="${escapeAttr(i.id)}">${escapeHtml(t('members.removeInvite'))}</button></div>` : ''}
       </div>
     `;
   }).join('');
@@ -1281,24 +1346,24 @@ async function submitInvite(e) {
 
     let message;
     if (result.alreadyMember) {
-      message = `${email} sudah menjadi anggota unit ini.`;
+      message = t('msg.inviteAlreadyMember', { email });
       setPanelStatus(inviteResult, message, 'info');
     } else if (result.alreadyPending) {
-      message = `Sudah ada undangan menunggu untuk ${email}. Cabut dulu bila ingin mengirim ulang.`;
+      message = t('msg.inviteAlreadyPending', { email });
       setPanelStatus(inviteResult, message, 'info');
     } else {
-      message = `Undangan untuk ${email} dibuat, berlaku sampai ${formatDate(result.expiresAt)}.`;
+      message = t('msg.inviteCreated', { email, date: formatDate(result.expiresAt) });
       setPanelStatus(inviteResult, message, 'success');
       if (result.token) {
         // Token mentah hanya dikirim server di lingkungan development.
         const code = document.createElement('code');
         code.className = 'invite-token';
         code.textContent = result.token;
-        code.title = 'Ketuk untuk menyalin';
+        code.title = t('members.copyHint');
         code.addEventListener('click', async () => {
           try {
             await navigator.clipboard.writeText(result.token);
-            code.textContent = 'Tersalin ✓';
+            code.textContent = t('members.copied');
           } catch {
             /* Clipboard bisa diblokir; kodenya tetap bisa disalin manual. */
           }
@@ -1308,7 +1373,7 @@ async function submitInvite(e) {
     }
     await loadMembersPanel(unitId);
   } catch (err) {
-    setPanelStatus(inviteResult, `Gagal mengundang: ${err.message}`, 'error');
+    setPanelStatus(inviteResult, t('msg.inviteFailed', { error: err.message }), 'error');
   }
 }
 
@@ -1317,35 +1382,35 @@ async function changeMemberRole(unitId, membershipId, newRoleCode, selectEl) {
     await apiRequest(`/units/${encodeURIComponent(unitId)}/members/${encodeURIComponent(membershipId)}/role`, 'PUT', {
       roleCode: newRoleCode
     });
-    setPanelStatus(membersStatus, `Peran diubah menjadi ${roleLabel(newRoleCode)}.`, 'success');
+    setPanelStatus(membersStatus, t('msg.roleChanged', { role: roleLabel(newRoleCode) }), 'success');
   } catch (err) {
-    setPanelStatus(membersStatus, `Gagal mengubah peran: ${err.message}`, 'error');
+    setPanelStatus(membersStatus, t('msg.roleChangeFailed', { error: err.message }), 'error');
   }
   // Muat ulang selalu: server bisa menolak sebagian dan kita tidak menebak.
   await loadMembersPanel(unitId);
 }
 
 async function removeMember(unitId, membershipId, name) {
-  const ok = confirm(`Cabut ${name} dari unit ini? Semua sesinya akan diakhiri dan aksesnya hilang seketika.`);
+  const ok = confirm(t('msg.membersRemoveConfirm', { name }));
   if (!ok) return;
   try {
     await apiRequest(`/units/${encodeURIComponent(unitId)}/members/${encodeURIComponent(membershipId)}`, 'DELETE');
-    setPanelStatus(membersStatus, `${name} dicabut dari unit ini.`, 'success');
+    setPanelStatus(membersStatus, t('msg.membersRemoved', { name }), 'success');
     await loadMembersPanel(unitId);
   } catch (err) {
-    setPanelStatus(membersStatus, `Gagal mencabut anggota: ${err.message}`, 'error');
+    setPanelStatus(membersStatus, t('msg.membersRemoveFailed', { error: err.message }), 'error');
   }
 }
 
 async function revokeInvitation(unitId, invitationId) {
-  const ok = confirm('Cabut undangan ini? Kode yang sudah dibagikan tidak bisa dipakai lagi.');
+  const ok = confirm(t('msg.inviteRevokeConfirm'));
   if (!ok) return;
   try {
     await apiRequest(`/invitations/${encodeURIComponent(invitationId)}/revoke`, 'POST');
-    setPanelStatus(membersStatus, 'Undangan dicabut.', 'success');
+    setPanelStatus(membersStatus, t('msg.inviteRevoked'), 'success');
     await loadMembersPanel(unitId);
   } catch (err) {
-    setPanelStatus(membersStatus, `Gagal mencabut undangan: ${err.message}`, 'error');
+    setPanelStatus(membersStatus, t('msg.inviteRevokeFailed', { error: err.message }), 'error');
   }
 }
 
@@ -1358,11 +1423,11 @@ async function acceptInvite(e) {
     const result = await apiRequest('/invitations/accept', 'POST', { token });
     el.value = '';
     setPanelStatus(acceptInviteStatus, result?.unitName
-      ? `Undangan diterima. Anda kini anggota ${result.unitName}.`
-      : 'Undangan diterima.', 'success');
+      ? t('msg.inviteAccepted', { unit: result.unitName })
+      : t('msg.inviteAcceptedGeneric'), 'success');
     await loadProfile();
   } catch (err) {
-    setPanelStatus(acceptInviteStatus, `Gagal menerima undangan: ${err.message}`, 'error');
+    setPanelStatus(acceptInviteStatus, t('msg.inviteAcceptFailed', { error: err.message }), 'error');
   }
 }
 
@@ -1392,7 +1457,7 @@ async function handleBackupExport() {
   const pw = pwEl.value.trim();
   const statusEl = document.getElementById('backup-status');
   if (!pw || pw.length < 4) {
-    statusEl.textContent = 'Password minimal 4 karakter';
+    statusEl.textContent = t('msg.backupPasswordTooShort');
     statusEl.className = 'backup-status error';
     return;
   }
@@ -1407,11 +1472,11 @@ async function handleBackupExport() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    statusEl.textContent = 'Ekspor selesai';
+    statusEl.textContent = t('msg.backupExported');
     statusEl.className = 'backup-status success';
     pwEl.value = '';
   } catch (err) {
-    statusEl.textContent = `Gagal: ${err.message}`;
+    statusEl.textContent = t('msg.failed', { error: err.message });
     statusEl.className = 'backup-status error';
   }
 }
@@ -1421,7 +1486,7 @@ async function handleBackupImport() {
   const pwEl = document.getElementById('backup-import-password');
   const statusEl = document.getElementById('backup-status');
   if (fileEl.files.length === 0) {
-    statusEl.textContent = 'Pilih file backup terlebih dahulu';
+    statusEl.textContent = t('msg.backupPickFile');
     statusEl.className = 'backup-status error';
     return;
   }
@@ -1431,7 +1496,7 @@ async function handleBackupImport() {
     const payload = reader.result;
     const pw = pwEl.value.trim();
     if (!pw) {
-      statusEl.textContent = 'Password backup wajib diisi';
+      statusEl.textContent = t('msg.backupPasswordRequired');
       statusEl.className = 'backup-status error';
       return;
     }
@@ -1439,13 +1504,13 @@ async function handleBackupImport() {
       const result = await apiRequest('/user/backup/import', 'POST', { backup: payload, password: pw });
       const jumlahBaris = result?.imported ?? 0;
       const jumlahTabel = result?.tables?.length ?? 0;
-      statusEl.textContent = `Impor selesai: ${jumlahBaris} baris di ${jumlahTabel} tabel`;
+      statusEl.textContent = t('msg.backupImported', { rows: jumlahBaris, tables: jumlahTabel });
       statusEl.className = 'backup-status success';
       // Reset form
       fileEl.value = '';
       pwEl.value = '';
     } catch (err) {
-      statusEl.textContent = `Gagal: ${err.message}`;
+      statusEl.textContent = t('msg.failed', { error: err.message });
       statusEl.className = 'backup-status error';
     }
   };
@@ -1455,13 +1520,13 @@ async function handleBackupImport() {
 async function handleBackupShare() {
   // Perhatikan: fitur ini membutuhkan Web Share API yang berjalan di HTTPS/localhost.
   if (!navigator.share) {
-    alert('API berbagi tidak didukung di browser ini.');
+    alert(t('msg.backupShareUnsupported'));
     return;
   }
   const pwEl = document.getElementById('backup-export-password');
   const pw = pwEl.value.trim();
   if (!pw || pw.length < 4) {
-    alert('Buat password backup terlebih dahulu sebelum membagikan.');
+    alert(t('msg.backupPasswordNeeded'));
     return;
   }
   try {
@@ -1470,16 +1535,16 @@ async function handleBackupShare() {
     const url = URL.createObjectURL(blob);
     await navigator.share({
       title: 'Backup Amanah Community',
-      text: 'File backup data organisasi. Simpan di tempat aman.',
+      text: t('msg.backupShareText'),
       files: [new File([blob], `amanah-backup-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' })]
     });
     URL.revokeObjectURL(url);
     const statusEl = document.getElementById('backup-status');
-    statusEl.textContent = 'Dibagikan';
+    statusEl.textContent = t('msg.backupShared');
     statusEl.className = 'backup-status success';
     pwEl.value = '';
   } catch (err) {
-    alert(`Gagal membagikan: ${err.message}`);
+    alert(t('msg.backupShareFailed', { error: err.message }));
   }
 }
 
@@ -1521,11 +1586,7 @@ btnSaveBirthDate.addEventListener('click', async () => {
     renderBirthDate();
     // Daftar notifikasi bisa berubah karena filter usia ikut dihitung ulang.
     await refreshNotifications();
-    alert(
-      result.birthDate
-        ? `Tanggal lahir disimpan. Usia Anda ${result.age} tahun.`
-        : 'Tanggal lahir dikosongkan. Notifikasi berfilter usia tidak akan tampil untuk akun ini.'
-    );
+    alert(result.birthDate ? t('msg.birthSaved', { age: result.age }) : t('msg.birthCleared'));
   } catch (err) {
     alert(err.message);
   }

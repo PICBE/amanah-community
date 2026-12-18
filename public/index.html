@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" dir="ltr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,89 +7,100 @@
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#155e45">
   <link rel="stylesheet" href="src/app.css">
+  <!-- i18n: skrip klasik, dimuat sebelum app.js -> semua string siap dipakai -->
+  <script src="src/i18n.js" defer></script>
+  <script src="src/locales/id.js" defer></script>
+  <script src="src/locales/en.js" defer></script>
+  <script src="src/locales/ar.js" defer></script>
+  <script src="src/locales/zh-Hans.js" defer></script>
 </head>
 <body>
   <div id="app" class="app-container">
     <header class="app-header">
       <div class="header-brand">
-        <span class="brand-icon">🕌</span>
-        <h1>Amanah Community</h1>
+        <span class="brand-icon" aria-hidden="true">🕌</span>
+        <h1 data-i18n="app.brand">Amanah Community</h1>
       </div>
       <div id="header-user" class="header-user">
+        <label class="lang-switch" for="lang-select">
+          <span class="lang-switch-icon" aria-hidden="true">🌐</span>
+          <span class="visually-hidden" data-i18n="lang.label">Bahasa</span>
+          <select id="lang-select" data-i18n-aria="lang.selectLabel" aria-label="Pilih bahasa tampilan"></select>
+        </label>
         <button id="btn-bell" class="btn-bell hidden" type="button" title="Notifikasi" aria-label="Notifikasi">
           <span class="bell-icon" aria-hidden="true">🔔</span>
           <span id="bell-count" class="bell-count hidden">0</span>
         </button>
-        <span id="user-badge" class="badge">Tamu</span>
+        <span id="user-badge" class="badge" data-i18n="auth.guest">Tamu</span>
       </div>
     </header>
 
     <main class="app-main">
-      <p id="offline-notice" class="offline-notice hidden">
+      <p id="offline-notice" class="offline-notice hidden" data-i18n="offline.notice">
         Tidak ada koneksi internet. Data terbaru akan dimuat begitu jaringan kembali.
       </p>
       <section id="auth-view" class="card">
-        <h2>Masuk ke Akun Anda</h2>
-        <p class="subtitle">Satu akun untuk mengelola banyak unit lembaga: masjid, mushola, TPQ, madrasah, hingga pesantren.</p>
-        
+        <h2 data-i18n="auth.loginTitle">Masuk ke Akun Anda</h2>
+        <p class="subtitle" data-i18n="auth.loginSubtitle">Satu akun untuk mengelola banyak unit lembaga: masjid, mushola, TPQ, madrasah, hingga pesantren.</p>
+
         <form id="login-form" class="form-group">
-          <label for="login-id">Email atau Nomor Telepon</label>
-          <input type="text" id="login-id" placeholder="nama@email.com atau 0812..." required autocomplete="username">
-          
-          <label for="login-pwd">Kata Sandi</label>
-          <input type="password" id="login-pwd" placeholder="••••••••" required autocomplete="current-password">
-          
-          <button type="submit" class="btn btn-primary">Masuk</button>
+          <label for="login-id" data-i18n="auth.identifierLabel">Email atau Nomor Telepon</label>
+          <input type="text" id="login-id" placeholder="nama@email.com atau 0812..." data-i18n-placeholder="auth.identifierPlaceholder" required autocomplete="username">
+
+          <label for="login-pwd" data-i18n="auth.passwordLabel">Kata Sandi</label>
+          <input type="password" id="login-pwd" placeholder="••••••••" data-i18n-placeholder="auth.passwordPlaceholder" required autocomplete="current-password">
+
+          <button type="submit" class="btn btn-primary" data-i18n="auth.loginButton">Masuk</button>
         </form>
 
-        <div class="divider"><span>atau</span></div>
+        <div class="divider"><span data-i18n="auth.or">atau</span></div>
 
         <form id="register-form" class="form-group">
-          <h3>Daftar Akun Baru</h3>
-          <label for="reg-name">Nama Lengkap</label>
-          <input type="text" id="reg-name" placeholder="Nama Anda" required>
-          
-          <label for="reg-email">Email</label>
-          <input type="email" id="reg-email" placeholder="nama@email.com">
-          
-          <label for="reg-phone">Nomor Telepon</label>
-          <input type="tel" id="reg-phone" placeholder="08123456789">
-          
-          <label for="reg-pwd">Kata Sandi (min 8 karakter)</label>
-          <input type="password" id="reg-pwd" placeholder="••••••••" required minlength="8">
-          
-          <button type="submit" class="btn btn-secondary">Daftar Akun</button>
+          <h3 data-i18n="auth.registerTitle">Daftar Akun Baru</h3>
+          <label for="reg-name" data-i18n="auth.nameLabel">Nama Lengkap</label>
+          <input type="text" id="reg-name" placeholder="Nama Anda" data-i18n-placeholder="auth.namePlaceholder" required>
+
+          <label for="reg-email" data-i18n="auth.emailLabel">Email</label>
+          <input type="email" id="reg-email" placeholder="nama@email.com" data-i18n-placeholder="auth.emailPlaceholder">
+
+          <label for="reg-phone" data-i18n="auth.phoneLabel">Nomor Telepon</label>
+          <input type="tel" id="reg-phone" placeholder="08123456789" data-i18n-placeholder="auth.phonePlaceholder">
+
+          <label for="reg-pwd" data-i18n="auth.passwordNewLabel">Kata Sandi (min 8 karakter)</label>
+          <input type="password" id="reg-pwd" placeholder="••••••••" data-i18n-placeholder="auth.passwordPlaceholder" required minlength="8">
+
+          <button type="submit" class="btn btn-secondary" data-i18n="auth.registerButton">Daftar Akun</button>
         </form>
       </section>
 
       <section id="dashboard-view" class="card hidden">
         <div class="dashboard-header">
           <div>
-            <h2 id="welcome-msg">Ahlan wa Sahlan</h2>
+            <h2 id="welcome-msg" data-i18n="dash.welcome">Ahlan wa Sahlan</h2>
             <p id="user-info" class="text-muted"></p>
           </div>
-          <button id="btn-logout" class="btn btn-outline-danger">Keluar</button>
+          <button id="btn-logout" class="btn btn-outline-danger" data-i18n="dash.logout">Keluar</button>
         </div>
 
         <div id="notif-panel" class="notif-panel hidden">
           <div class="notif-panel-head">
-            <h3>Notifikasi Platform</h3>
-            <button id="btn-notif-close" class="btn btn-ghost btn-sm" type="button">Tutup</button>
+            <h3 data-i18n="notif.panelTitle">Notifikasi Platform</h3>
+            <button id="btn-notif-close" class="btn btn-ghost btn-sm" type="button" data-i18n="common.close">Tutup</button>
           </div>
 
           <div id="notif-push-box" class="notif-push-box">
-            <p class="notif-push-text" id="notif-push-text">
+            <p class="notif-push-text" id="notif-push-text" data-i18n="notif.pushDefault">
               Aktifkan notifikasi push agar pesan dari pengelola platform langsung sampai ke perangkat ini.
             </p>
             <div class="notif-push-actions">
-              <button id="btn-push-enable" class="btn btn-primary btn-sm" type="button">Aktifkan Push</button>
-              <button id="btn-push-disable" class="btn btn-ghost btn-sm hidden" type="button">Matikan Push</button>
+              <button id="btn-push-enable" class="btn btn-primary btn-sm" type="button" data-i18n="notif.pushEnable">Aktifkan Push</button>
+              <button id="btn-push-disable" class="btn btn-ghost btn-sm hidden" type="button" data-i18n="notif.pushDisable">Matikan Push</button>
             </div>
           </div>
 
           <ul class="notif-tabs">
-            <li><button class="notif-tab active" data-filter="unread" type="button">Belum dibaca</button></li>
-            <li><button class="notif-tab" data-filter="all" type="button">Riwayat</button></li>
+            <li><button class="notif-tab active" data-filter="unread" type="button" data-i18n="notif.tabUnread">Belum dibaca</button></li>
+            <li><button class="notif-tab" data-filter="all" type="button" data-i18n="notif.tabAll">Riwayat</button></li>
           </ul>
 
           <div id="notif-list" class="notif-list">
@@ -98,7 +109,7 @@
         </div>
 
         <div class="org-section">
-          <h3>Unit Lembaga Terdaftar</h3>
+          <h3 data-i18n="units.title">Unit Lembaga Terdaftar</h3>
           <div id="units-list" class="units-grid">
             <!-- List unit akan di-render di sini -->
           </div>
@@ -106,126 +117,126 @@
 
         <div id="members-panel" class="settings-box members-panel hidden">
           <div class="panel-head">
-            <h3 id="members-title">Anggota Unit</h3>
-            <button id="btn-members-close" class="btn btn-ghost btn-sm" type="button">Tutup</button>
+            <h3 id="members-title" data-i18n="members.title">Anggota Unit</h3>
+            <button id="btn-members-close" class="btn btn-ghost btn-sm" type="button" data-i18n="common.close">Tutup</button>
           </div>
           <p id="members-status" class="panel-status hidden"></p>
 
           <div id="members-toolbar" class="members-toolbar hidden">
-            <button id="btn-invite-toggle" class="btn btn-secondary btn-sm" type="button">+ Undang Anggota</button>
+            <button id="btn-invite-toggle" class="btn btn-secondary btn-sm" type="button" data-i18n="members.inviteToggle">+ Undang Anggota</button>
           </div>
 
           <form id="invite-form" class="form-group invite-form hidden">
-            <label for="invite-email">Email calon anggota</label>
-            <input type="email" id="invite-email" placeholder="nama@email.com" autocomplete="off" required>
+            <label for="invite-email" data-i18n="members.inviteEmailLabel">Email calon anggota</label>
+            <input type="email" id="invite-email" placeholder="nama@email.com" data-i18n-placeholder="auth.emailPlaceholder" autocomplete="off" required>
 
-            <label for="invite-role">Peran di unit ini</label>
+            <label for="invite-role" data-i18n="members.inviteRoleLabel">Peran di unit ini</label>
             <select id="invite-role"></select>
 
-            <p class="text-muted small">
+            <p class="text-muted small" data-i18n="members.inviteHint">
               Undangan berlaku 7 hari dan hanya bisa diterima oleh akun dengan email yang sama.
               UNDANG tidak mengirim email otomatis: salin kode undangan lalu kirimkan lewat WhatsApp.
             </p>
 
             <div class="panel-actions">
-              <button type="submit" class="btn btn-primary btn-sm">Buat Undangan</button>
-              <button type="button" id="btn-invite-cancel" class="btn btn-ghost btn-sm">Batal</button>
+              <button type="submit" class="btn btn-primary btn-sm" data-i18n="members.inviteSubmit">Buat Undangan</button>
+              <button type="button" id="btn-invite-cancel" class="btn btn-ghost btn-sm" data-i18n="common.cancel">Batal</button>
             </div>
           </form>
 
           <div id="invite-result" class="panel-status hidden"></div>
 
-          <h4 class="members-subtitle">Anggota Aktif</h4>
+          <h4 class="members-subtitle" data-i18n="members.listTitle">Anggota Aktif</h4>
           <div id="members-list" class="members-list"></div>
 
-          <h4 class="members-subtitle">Undangan</h4>
+          <h4 class="members-subtitle" data-i18n="members.invitationsTitle">Undangan</h4>
           <div id="invitations-list" class="members-list"></div>
         </div>
 
         <div class="invite-accept-box">
-          <h3>Punya Kode Undangan?</h3>
-          <p class="text-muted small">Tempel kode yang Anda terima dari pengurus unit untuk bergabung.</p>
+          <h3 data-i18n="invite.title">Punya Kode Undangan?</h3>
+          <p class="text-muted small" data-i18n="invite.hint">Tempel kode yang Anda terima dari pengurus unit untuk bergabung.</p>
           <form id="accept-invite-form" class="form-group">
-            <input type="text" id="accept-invite-token" placeholder="Kode undangan" autocomplete="off" required>
-            <button type="submit" class="btn btn-secondary btn-sm">Gabung Unit</button>
+            <input type="text" id="accept-invite-token" placeholder="Kode undangan" data-i18n-placeholder="invite.tokenPlaceholder" autocomplete="off" required>
+            <button type="submit" class="btn btn-secondary btn-sm" data-i18n="invite.acceptButton">Gabung Unit</button>
           </form>
           <p id="accept-invite-status" class="panel-status hidden"></p>
         </div>
 
         <div class="create-unit-box">
-          <h3>Daftarkan Unit Baru</h3>
+          <h3 data-i18n="unit.newTitle">Daftarkan Unit Baru</h3>
           <form id="create-unit-form" class="form-group">
-            <label for="unit-code">Kode Unit (misal: MSJ-ALIKHLAS)</label>
-            <input type="text" id="unit-code" placeholder="MSJ-..." required>
+            <label for="unit-code" data-i18n="unit.codeLabel">Kode Unit (misal: MSJ-ALIKHLAS)</label>
+            <input type="text" id="unit-code" placeholder="MSJ-..." data-i18n-placeholder="unit.codePlaceholder" required>
 
-            <label for="unit-name">Nama Unit</label>
-            <input type="text" id="unit-name" placeholder="Masjid Al-Ikhlas" required>
+            <label for="unit-name" data-i18n="unit.nameLabel">Nama Unit</label>
+            <input type="text" id="unit-name" placeholder="Masjid Al-Ikhlas" data-i18n-placeholder="unit.namePlaceholder" required>
 
-            <label for="unit-type">Jenis Lembaga</label>
+            <label for="unit-type" data-i18n="unit.typeLabel">Jenis Lembaga</label>
             <select id="unit-type" required>
-              <option value="MASJID">Masjid</option>
-              <option value="MUSHOLA">Mushola</option>
-              <option value="TPQ">TPQ / TPA</option>
-              <option value="MADRASAH_FORMAL_MI">Madrasah MI</option>
-              <option value="PESANTREN">Pondok Pesantren</option>
-              <option value="COMMUNITY">Komunitas Warga / RT</option>
+              <option value="MASJID" data-i18n="institution.MASJID">Masjid</option>
+              <option value="MUSHOLA" data-i18n="institution.MUSHOLA">Mushola</option>
+              <option value="TPQ" data-i18n="institution.TPQ">TPQ / TPA</option>
+              <option value="MADRASAH_FORMAL_MI" data-i18n="institution.MADRASAH_FORMAL_MI">Madrasah MI</option>
+              <option value="PESANTREN" data-i18n="institution.PESANTREN">Pondok Pesantren</option>
+              <option value="COMMUNITY" data-i18n="institution.COMMUNITY">Komunitas Warga / RT</option>
             </select>
 
-            <label for="unit-region">Wilayah (provinsi/kota)</label>
-            <input type="text" id="unit-region" placeholder="Jawa Timur / Jakarta" list="region-options">
+            <label for="unit-region" data-i18n="unit.regionLabel">Wilayah (provinsi/kota)</label>
+            <input type="text" id="unit-region" placeholder="Jawa Timur / Jakarta" data-i18n-placeholder="unit.regionPlaceholder" list="region-options">
             <datalist id="region-options"></datalist>
-            <p class="text-muted small">Dipakai untuk notifikasi platform yang ditujukan ke wilayah tertentu.</p>
+            <p class="text-muted small" data-i18n="unit.regionHint">Dipakai untuk notifikasi platform yang ditujukan ke wilayah tertentu.</p>
 
-            <button type="submit" class="btn btn-primary">Simpan Unit</button>
+            <button type="submit" class="btn btn-primary" data-i18n="unit.save">Simpan Unit</button>
           </form>
         </div>
 
         <div class="settings-box">
-          <h3>Pengaturan Notifikasi</h3>
+          <h3 data-i18n="settings.notifTitle">Pengaturan Notifikasi</h3>
           <label class="switch-row">
             <input type="checkbox" id="pref-platform-notif" checked>
-            <span>Terima notifikasi dari pengelola platform</span>
+            <span data-i18n="settings.notifPlatform">Terima notifikasi dari pengelola platform</span>
           </label>
-          <p class="text-muted small">Bila dimatikan, pesan platform tidak dikirim sebagai push ke perangkat ini.</p>
+          <p class="text-muted small" data-i18n="settings.notifPlatformHint">Bila dimatikan, pesan platform tidak dikirim sebagai push ke perangkat ini.</p>
 
-          <label for="user-birth-date">Tanggal lahir</label>
+          <label for="user-birth-date" data-i18n="settings.birthDateLabel">Tanggal lahir</label>
           <input type="date" id="user-birth-date" autocomplete="bday">
-          <button id="btn-save-birth-date" class="btn btn-secondary btn-sm" type="button">Simpan Tanggal Lahir</button>
-          <p id="birth-date-info" class="text-muted small">
+          <button id="btn-save-birth-date" class="btn btn-secondary btn-sm" type="button" data-i18n="settings.saveBirthDate">Simpan Tanggal Lahir</button>
+          <p id="birth-date-info" class="text-muted small" data-i18n="settings.birthDateEmpty">
             Dipakai untuk menerima notifikasi yang ditujukan ke rentang usia tertentu (mis. pengumuman untuk remaja masjid).
           </p>
         </div>
 
         <div id="backup-panel" class="settings-box">
-          <h3>Cadangkan &amp; Pulihkan Data (Backup)</h3>
-          <p class="text-muted small">
+          <h3 data-i18n="backup.title">Cadangkan &amp; Pulihkan Data (Backup)</h3>
+          <p class="text-muted small" data-i18n="backup.intro">
             Simpan file backup di tempat aman (cloud, email, atau kirim ke rekan sesama organisasi).
             File backup <strong>terenkripsi dengan password</strong> yang Anda buat sendiri, dan bisa dipindahkan
             ke perangkat lain. Jika HP hilang atau di-reset, minta kembali file backup dari rekan yang masih menyimpannya.
           </p>
 
           <div class="backup-block">
-            <label for="backup-export-password">Buat password backup (minimal 4 karakter)</label>
-            <input type="password" id="backup-export-password" autocomplete="new-password" placeholder="Password untuk mengenkripsi file">
+            <label for="backup-export-password" data-i18n="backup.exportPasswordLabel">Buat password backup (minimal 4 karakter)</label>
+            <input type="password" id="backup-export-password" autocomplete="new-password" placeholder="Password untuk mengenkripsi file" data-i18n-placeholder="backup.exportPasswordPlaceholder">
             <div class="backup-btn-row">
-              <button id="btn-backup-export" class="btn btn-primary btn-sm" type="button">Ekspor Data</button>
-              <button id="btn-backup-share" class="btn btn-secondary btn-sm" type="button" disabled>Bagikan Backup</button>
+              <button id="btn-backup-export" class="btn btn-primary btn-sm" type="button" data-i18n="backup.export">Ekspor Data</button>
+              <button id="btn-backup-share" class="btn btn-secondary btn-sm" type="button" disabled data-i18n="backup.share">Bagikan Backup</button>
             </div>
-            <p class="text-muted small">
+            <p class="text-muted small" data-i18n="backup.passwordWarning">
               Ingat password ini. Tanpa password, file backup <strong>tidak bisa</strong> dipulihkan —
               password tidak disimpan di dalam file.
             </p>
           </div>
 
           <div class="backup-block">
-            <label for="backup-import-file">Pulihkan dari file backup</label>
+            <label for="backup-import-file" data-i18n="backup.importFileLabel">Pulihkan dari file backup</label>
             <input type="file" id="backup-import-file" accept=".json,application/json">
-            <label for="backup-import-password">Password file backup</label>
-            <input type="password" id="backup-import-password" autocomplete="off" placeholder="Password yang dipakai saat mengekspor">
+            <label for="backup-import-password" data-i18n="backup.importPasswordLabel">Password file backup</label>
+            <input type="password" id="backup-import-password" autocomplete="off" placeholder="Password yang dipakai saat mengekspor" data-i18n-placeholder="backup.importPasswordPlaceholder">
             <div class="backup-btn-row">
-              <button id="btn-backup-import" class="btn btn-primary btn-sm" type="button">Impor Data</button>
+              <button id="btn-backup-import" class="btn btn-primary btn-sm" type="button" data-i18n="backup.import">Impor Data</button>
             </div>
-            <p class="text-muted small">
+            <p class="text-muted small" data-i18n="backup.importWarning">
               Impor akan <strong>menggantikan</strong> data yang ada di perangkat ini dengan isi file backup.
             </p>
           </div>
@@ -233,73 +244,73 @@
           <div id="backup-status" class="backup-status" role="status" aria-live="polite"></div>
 
           <p class="text-muted small">
-            <button id="btn-backup-help" class="btn-link" type="button">Panduan singkat backup &amp; restore</button>
+            <button id="btn-backup-help" class="btn-link" type="button" data-i18n="backup.help">Panduan singkat backup &amp; restore</button>
           </p>
         </div>
 
         <div id="platform-panel" class="platform-panel hidden">
-          <h3>Kirim Notifikasi Platform</h3>
-          <p class="text-muted small">Hanya untuk Platform Owner / Platform Support. Pengujian sebaiknya di lingkungan development.</p>
+          <h3 data-i18n="platform.title">Kirim Notifikasi Platform</h3>
+          <p class="text-muted small" data-i18n="platform.hint">Hanya untuk Platform Owner / Platform Support. Pengujian sebaiknya di lingkungan development.</p>
           <form id="platform-notif-form" class="form-group">
-            <label for="pn-title">Judul</label>
-            <input type="text" id="pn-title" maxlength="120" placeholder="Pengumuman penting" required>
+            <label for="pn-title" data-i18n="platform.titleLabel">Judul</label>
+            <input type="text" id="pn-title" maxlength="120" placeholder="Pengumuman penting" data-i18n-placeholder="platform.titlePlaceholder" required>
 
-            <label for="pn-body">Isi</label>
-            <textarea id="pn-body" rows="3" maxlength="600" placeholder="Tulis pesan singkat untuk pengguna..." required></textarea>
+            <label for="pn-body" data-i18n="platform.bodyLabel">Isi</label>
+            <textarea id="pn-body" rows="3" maxlength="600" placeholder="Tulis pesan singkat untuk pengguna..." data-i18n-placeholder="platform.bodyPlaceholder" required></textarea>
 
-            <label for="pn-url">URL (opsional)</label>
-            <input type="url" id="pn-url" placeholder="https://amanah.example/pengumuman">
+            <label for="pn-url" data-i18n="platform.urlLabel">URL (opsional)</label>
+            <input type="url" id="pn-url" placeholder="https://amanah.example/pengumuman" data-i18n-placeholder="platform.urlPlaceholder">
 
-            <label for="pn-image">URL Gambar (opsional)</label>
-            <input type="url" id="pn-image" placeholder="https://.../gambar.jpg">
+            <label for="pn-image" data-i18n="platform.imageLabel">URL Gambar (opsional)</label>
+            <input type="url" id="pn-image" placeholder="https://.../gambar.jpg" data-i18n-placeholder="platform.imagePlaceholder">
 
-            <label for="pn-region">Wilayah Tujuan</label>
+            <label for="pn-region" data-i18n="platform.regionLabel">Wilayah Tujuan</label>
             <select id="pn-region">
-              <option value="">Semua pengguna</option>
+              <option value="" data-i18n="platform.regionAll">Semua pengguna</option>
             </select>
 
             <fieldset class="pn-age-group">
-              <legend>Jenis Lembaga Penerima</legend>
+              <legend data-i18n="platform.institutionLegend">Jenis Lembaga Penerima</legend>
               <div id="pn-institution-options" class="pn-chip-row">
-                <span class="text-muted small">Memuat pilihan...</span>
+                <span class="text-muted small" data-i18n="platform.loadingOptions">Memuat pilihan...</span>
               </div>
-              <p class="text-muted small">
+              <p class="text-muted small" data-i18n="platform.institutionHint">
                 Tidak memilih apa pun berarti dikirim ke semua jenis lembaga. Pilih satu atau beberapa untuk mengarahkan pesan.
               </p>
             </fieldset>
 
             <fieldset class="pn-age-group">
-              <legend>Rentang Usia Penerima</legend>
+              <legend data-i18n="platform.ageLegend">Rentang Usia Penerima</legend>
               <div class="pn-age-row">
                 <div>
-                  <label for="pn-min-age">Usia minimum</label>
-                  <input type="number" id="pn-min-age" min="0" max="130" step="1" placeholder="kosong = tanpa batas">
+                  <label for="pn-min-age" data-i18n="platform.minAge">Usia minimum</label>
+                  <input type="number" id="pn-min-age" min="0" max="130" step="1" placeholder="kosong = tanpa batas" data-i18n-placeholder="platform.agePlaceholder">
                 </div>
                 <div>
-                  <label for="pn-max-age">Usia maksimum</label>
-                  <input type="number" id="pn-max-age" min="0" max="130" step="1" placeholder="kosong = tanpa batas">
+                  <label for="pn-max-age" data-i18n="platform.maxAge">Usia maksimum</label>
+                  <input type="number" id="pn-max-age" min="0" max="130" step="1" placeholder="kosong = tanpa batas" data-i18n-placeholder="platform.agePlaceholder">
                 </div>
               </div>
-              <p class="text-muted small">
+              <p class="text-muted small" data-i18n="platform.ageHint">
                 Usia dihitung dari tanggal lahir anggota. Bila diisi, anggota yang belum mengisi tanggal lahir tidak menerima notifikasi ini.
               </p>
             </fieldset>
 
-            <label for="pn-hide">Hilang otomatis setelah dibaca (menit)</label>
+            <label for="pn-hide" data-i18n="platform.hideLabel">Hilang otomatis setelah dibaca (menit)</label>
             <input type="number" id="pn-hide" min="1" max="1440" step="1" value="5" required>
-            <p class="text-muted small">Notifikasi tetap tampil sampai dibaca, lalu menghilang setelah durasi ini (1&ndash;1440 menit).</p>
+            <p class="text-muted small" data-i18n="platform.hideHint">Notifikasi tetap tampil sampai dibaca, lalu menghilang setelah durasi ini (1&ndash;1440 menit).</p>
 
-            <label for="pn-expires">Kedaluwarsa (opsional)</label>
+            <label for="pn-expires" data-i18n="platform.expiresLabel">Kedaluwarsa (opsional)</label>
             <input type="datetime-local" id="pn-expires">
 
-            <button type="submit" class="btn btn-primary">Kirim Notifikasi</button>
+            <button type="submit" class="btn btn-primary" data-i18n="platform.send">Kirim Notifikasi</button>
           </form>
           <div id="platform-list" class="platform-list"></div>
         </div>
 
         <div id="maintenance-panel" class="platform-panel hidden">
-          <h3>Pemeliharaan Platform</h3>
-          <p class="text-muted small">
+          <h3 data-i18n="maint.title">Pemeliharaan Platform</h3>
+          <p class="text-muted small" data-i18n="maint.hint">
             Diagnostik saluran push, pratinjau jangkauan penerima, dan riwayat tindakan developer.
             Tidak menampilkan alamat perangkat atau kunci rahasia.
           </p>
@@ -307,62 +318,62 @@
           <div id="maintenance-warnings" class="maint-warnings"></div>
 
           <div class="maint-tabs" role="tablist">
-            <button type="button" class="maint-tab is-active" data-tab="diagnostik" role="tab">Diagnostik</button>
-            <button type="button" class="maint-tab" data-tab="pratinjau" role="tab">Pratinjau Penerima</button>
-            <button type="button" class="maint-tab" data-tab="riwayat" role="tab">Riwayat</button>
-            <button type="button" class="maint-tab" data-tab="ujipush" role="tab">Push Uji</button>
+            <button type="button" class="maint-tab is-active" data-tab="diagnostik" role="tab" data-i18n="maint.tabDiag">Diagnostik</button>
+            <button type="button" class="maint-tab" data-tab="pratinjau" role="tab" data-i18n="maint.tabPreview">Pratinjau Penerima</button>
+            <button type="button" class="maint-tab" data-tab="riwayat" role="tab" data-i18n="maint.tabHistory">Riwayat</button>
+            <button type="button" class="maint-tab" data-tab="ujipush" role="tab" data-i18n="maint.tabTestPush">Push Uji</button>
           </div>
 
           <section class="maint-view" data-view="diagnostik">
-            <p class="text-muted small">Memuat diagnostik...</p>
+            <p class="text-muted small" data-i18n="maint.loadingDiag">Memuat diagnostik...</p>
           </section>
 
           <section class="maint-view hidden" data-view="pratinjau">
             <form id="maintenance-preview-form" class="form-group">
-              <label for="mp-region">Wilayah Tujuan</label>
+              <label for="mp-region" data-i18n="platform.regionLabel">Wilayah Tujuan</label>
               <select id="mp-region">
-                <option value="">Semua pengguna</option>
+                <option value="" data-i18n="platform.regionAll">Semua pengguna</option>
               </select>
 
               <fieldset class="pn-age-group">
-                <legend>Jenis Lembaga Penerima</legend>
+                <legend data-i18n="platform.institutionLegend">Jenis Lembaga Penerima</legend>
                 <div id="mp-institution-options" class="pn-chip-row">
-                  <span class="text-muted small">Memuat pilihan...</span>
+                  <span class="text-muted small" data-i18n="platform.loadingOptions">Memuat pilihan...</span>
                 </div>
               </fieldset>
 
               <fieldset class="pn-age-group">
-                <legend>Rentang Usia Penerima</legend>
+                <legend data-i18n="platform.ageLegend">Rentang Usia Penerima</legend>
                 <div class="pn-age-row">
                   <div>
-                    <label for="mp-min-age">Usia minimum</label>
-                    <input type="number" id="mp-min-age" min="0" max="130" step="1" placeholder="kosong = tanpa batas">
+                    <label for="mp-min-age" data-i18n="platform.minAge">Usia minimum</label>
+                    <input type="number" id="mp-min-age" min="0" max="130" step="1" placeholder="kosong = tanpa batas" data-i18n-placeholder="platform.agePlaceholder">
                   </div>
                   <div>
-                    <label for="mp-max-age">Usia maksimum</label>
-                    <input type="number" id="mp-max-age" min="0" max="130" step="1" placeholder="kosong = tanpa batas">
+                    <label for="mp-max-age" data-i18n="platform.maxAge">Usia maksimum</label>
+                    <input type="number" id="mp-max-age" min="0" max="130" step="1" placeholder="kosong = tanpa batas" data-i18n-placeholder="platform.agePlaceholder">
                   </div>
                 </div>
               </fieldset>
 
-              <button type="submit" class="btn btn-secondary">Hitung Penerima</button>
+              <button type="submit" class="btn btn-secondary" data-i18n="maint.calculating">Hitung Penerima</button>
             </form>
             <div id="maintenance-preview-result" class="maint-result"></div>
           </section>
 
           <section class="maint-view hidden" data-view="riwayat">
             <div class="maint-row">
-              <button id="btn-refresh-audit" type="button" class="btn btn-secondary btn-sm">Muat Ulang Riwayat</button>
+              <button id="btn-refresh-audit" type="button" class="btn btn-secondary btn-sm" data-i18n="maint.reload">Muat Ulang Riwayat</button>
             </div>
             <div id="maintenance-audit" class="platform-list"></div>
           </section>
 
           <section class="maint-view hidden" data-view="ujipush">
-            <p class="text-muted small">
+            <p class="text-muted small" data-i18n="maint.testPushHint">
               Kirim satu push percobaan hanya ke perangkat akun Anda sendiri. Berguna untuk memastikan
               kunci VAPID dan izin peramban bekerja.
             </p>
-            <button id="btn-test-push" type="button" class="btn btn-primary">Kirim Push Uji ke Perangkat Ini</button>
+            <button id="btn-test-push" type="button" class="btn btn-primary" data-i18n="maint.testPushButton">Kirim Push Uji ke Perangkat Ini</button>
             <div id="maintenance-test-result" class="maint-result"></div>
           </section>
         </div>
@@ -370,7 +381,7 @@
     </main>
 
     <footer class="app-footer">
-      <p>Amanah Community &bull; PWA Multi-Lembaga &bull; Offline-First</p>
+      <p data-i18n="app.footer">Amanah Community &bull; PWA Multi-Lembaga &bull; Offline-First</p>
     </footer>
   </div>
 
