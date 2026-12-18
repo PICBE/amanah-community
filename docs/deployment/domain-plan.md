@@ -143,7 +143,7 @@ Ini bagian yang paling sering menimbulkan kejutan. Semua hal berikut **terikat p
 
 Semua langkah di bawah **belum dijalankan** dan memerlukan persetujuan pemilik.
 
-1. Putuskan lisensi dan publikasikan repositori (lihat `docs/oss/claude-for-oss.md`).
+1. Publikasikan repositori (lisensi MIT sudah terpasang sejak 2026-12-18; yang tersisa adalah mengubah visibilitas repo).
 2. Siapkan situs pengenalan statis terpisah; hubungkan ke `amanah-community.com` dan `www`.
 3. Setel `VAPID_SUBJECT` dan rahasia lain untuk lingkungan produksi.
 4. Jalankan migrasi D1 ke basis data remote.

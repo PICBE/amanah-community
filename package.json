@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Amanah Community - platform PWA multi-komunitas dan multi-lembaga (Cloudflare Workers + D1)",
+  "license": "MIT",
   "engines": {
     "node": ">=22.6"
   },
