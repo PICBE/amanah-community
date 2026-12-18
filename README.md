@@ -1,5 +1,9 @@
 # Amanah Community
 
+**Bahasa:** [Indonesia](docs/identitas-proyek.md#id) · [English](docs/identitas-proyek.md#en) · [العربية](docs/identitas-proyek.md#ar) · [简体中文](docs/identitas-proyek.md#zh-hans)
+
+> Teks identitas resmi proyek tersedia dalam empat bahasa di [`docs/identitas-proyek.md`](docs/identitas-proyek.md). Antarmuka aplikasi juga tersedia dalam keempat bahasa tersebut — lihat [`docs/dukungan-bahasa.md`](docs/dukungan-bahasa.md).
+
 Platform PWA multi-komunitas dan multi-lembaga untuk pengelolaan masjid, mushola, TPQ, madrasah, dan pesantren: satu akun bisa menjadi pengurus di beberapa unit lembaga sekaligus, dengan peran dan izin terpisah per unit.
 
 ## Identitas resmi
@@ -31,7 +35,7 @@ Fitur berikut ada di kode dan tercakup oleh tes otomatis:
 
 ## Apa yang tidak ada (jangan diklaim)
 
-Fitur keuangan/kas, inventaris, dan wakaf **belum ada**. Itu rencana, bukan fitur. Belum ada deployment produksi, belum ada pengguna aktif yang terverifikasi, dan belum ada lisensi open source yang dipasang.
+Fitur keuangan/kas, inventaris, dan wakaf **belum ada**. Itu rencana, bukan fitur. Belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi. Aplikasi **belum** dapat diakses di `https://app.amanah-community.com/` — subdomain itu masih rencana.
 
 ## Arsitektur
 
@@ -104,6 +108,11 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 - [`docs/security/sesi-dan-token.md`](docs/security/sesi-dan-token.md) — mekanisme sesi yang benar-benar ada
 - [`docs/oss/claude-for-oss.md`](docs/oss/claude-for-oss.md) — bahan pendaftaran program, terverifikasi
 - [`docs/decisions/0001-arsitektur-dan-stack.md`](docs/decisions/0001-arsitektur-dan-stack.md) — ADR arsitektur
+
+## Berkontribusi dan melaporkan masalah
+
+- Ingin ikut mengembangkan? Baca [`CONTRIBUTING.md`](CONTRIBUTING.md) — alur `npm test`, gaya penulisan, dan larangan menyertakan rahasia atau data pribadi.
+- Menemukan masalah keamanan? **Jangan** membuka issue publik. Gunakan [GitHub Private Vulnerability Reporting](https://github.com/PICBE/amanah-community/security/advisories/new) sesuai [`SECURITY.md`](SECURITY.md).
 
 ## Lisensi
 
