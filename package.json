@@ -1,0 +1,21 @@
+{
+  "name": "amanah-community",
+  "version": "0.1.0-sprint1",
+  "private": true,
+  "type": "module",
+  "description": "Amanah Community - platform PWA multi-komunitas dan multi-lembaga (Cloudflare Workers + D1)",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs",
+    "test": "node --test \"tests/**/*.test.js\"",
+    "test:watch": "node --test --watch \"tests/**/*.test.js\"",
+    "migrate:local": "node scripts/migrate.mjs",
+    "deploy": "wrangler deploy",
+    "deploy:preview": "wrangler deploy --env preview"
+  },
+  "devDependencies": {
+    "wrangler": "^4.42.0"
+  }
+}

@@ -1,0 +1,24 @@
+# Dependensi & artefak build
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.log
+*.tmp
+
+# Database lokal pengujian
+.local/
+*.sqlite
+*.sqlite-journal
+
+# Lampiran / dokumen audit / arsip legacy
+adjuntos/
+legacy/
+audit/mushola-inspect/
+.agent/
+.papelera/
+.hefesto/
+
+# Sistem operasi & editor
+.DS_Store
+Thumbs.db

@@ -1,0 +1,744 @@
+AMANAH COMMUNITY MASTER BLUEPRINT v2.1 Platform Multi-Komunitas dan
+Multi-Lembaga Dokumen Audit, Arsitektur, dan Persiapan Pengembangan
+Tanggal: 18 Desember 2026
+
+====================================================================== 1.
+TUJUAN DOKUMEN
+======================================================================
+
+Dokumen ini menjadi acuan utama untuk mengembangkan Amanah Kas/Mushola
+menjadi Amanah Community: platform PWA multi-komunitas dan multi-lembaga
+yang dapat digunakan oleh:
+
+-   Masjid
+-   Mushola
+-   TPQ / TPA / LPQ
+-   Madrasah formal (MI, MTs, MA)
+-   Madrasah Diniyah Takmiliyah (MDT Ula, Wustha, Ulya)
+-   Pondok pesantren
+-   Komunitas warga, RT/RW, sosial, dan komunitas lain
+-   Organisasi atau yayasan yang menaungi beberapa unit lembaga
+
+Prinsip utama: 1. Mengembangkan aplikasi yang sudah ada, bukan membangun
+ulang tanpa alasan. 2. Seluruh fitur dan data lama wajib dipertahankan.
+3. PWA offline-first dan mobile-first. 4. Satu platform dengan modul
+yang dapat diaktifkan sesuai jenis lembaga. 5. Pengelolaan keuangan
+komunitas terpisah dari keuangan pengelola platform. 6. Privasi,
+keamanan, transparansi, dan kemudahan penggunaan menjadi prioritas. 7.
+Audit terlebih dahulu. Tidak boleh mengubah kode atau database sebelum
+hasil audit disetujui. 8. Tidak boleh melakukan deployment produksi
+tanpa persetujuan eksplisit pemilik proyek.
+
+======================================================================
+2. KONTEKS PROYEK SAAT INI
+======================================================================
+
+Aplikasi berjalan: https://mushola.qiqinas.workers.dev/
+
+Repository: https://github.com/PICBE/mushola
+
+Hosting: GitHub + Cloudflare Workers Static Assets / layanan Cloudflare
+yang telah digunakan proyek.
+
+Kondisi penting: - Aplikasi sebelumnya telah diperbaiki pada bagian
+Service Worker/offline shell. - Perbaikan produksi telah diuji oleh
+pengguna dan dinyatakan normal. - Jangan mengulang perbaikan cache atau
+meminta pengguna menghapus cache tanpa bukti masalah baru. - Jangan
+menghapus atau mengganti data lama. - Sebelum perubahan apa pun, periksa
+git status, branch, commit terakhir, struktur proyek, konfigurasi
+deployment, dan backup. - Ada kemungkinan perubahan lokal yang belum
+di-commit dari pekerjaan terdahulu. Pertahankan semuanya dan jangan
+commit perubahan yang bukan bagian pekerjaan ini tanpa izin. - Jangan
+mengasumsikan seluruh struktur teknis proyek dari dokumen ini.
+Verifikasi langsung dari repository.
+
+======================================================================
+3. VISI DAN MODEL PLATFORM
+======================================================================
+
+Amanah Community adalah platform modular monolith berbasis PWA.
+
+Model distribusi: A. Hosted terpusat: Komunitas dapat menggunakan
+layanan yang dikelola pusat. B. Self-hosted / fork: Organisasi besar
+dapat menjalankan salinan sendiri pada akun Cloudflare atau
+infrastruktur mereka.
+
+Model bisnis awal: - Sponsor/endorsement komersial yang transparan dan
+memiliki deliverable nyata. - Tidak menjual data pengguna. - Tidak
+memberikan data pribadi anggota kepada sponsor. - Tidak mengaktifkan
+penggalangan donasi publik atau crowdfunding sebelum status hukum dan
+perizinan ditinjau.
+
+Batasan biaya: - Kuota Cloudflare pada satu akun merupakan kuota
+bersama, bukan jatah per komunitas. - Jangan menjanjikan layanan gratis
+tanpa batas. - Sediakan pemantauan penggunaan, batas pemakaian wajar,
+proteksi penyalahgunaan, dan pemberitahuan kapasitas. - Pemisahan kuota
+baru terjadi jika deployment berada pada akun Cloudflare yang berbeda.
+
+Arsitektur: - Modular monolith, bukan microservices. - Satu aplikasi
+utama dengan modul terpisah secara logis. - API dan database digunakan
+sesuai kebutuhan nyata. - Hindari kompleksitas infrastruktur yang tidak
+diperlukan.
+
+======================================================================
+4. MODEL ORGANISASI DAN MULTI-LEMBAGA
+======================================================================
+
+Gunakan konsep organisasi induk dan unit lembaga.
+
+Contoh: Yayasan A - Masjid B - TPQ C - Madrasah D - Pesantren E
+
+Aturan: - Organisasi induk dapat memiliki beberapa unit. - Setiap unit
+memiliki pengurus, anggota/peserta, kas, kegiatan, jadwal, dan
+konfigurasi sendiri. - Data antarunit tidak otomatis terbuka satu sama
+lain. - Organisasi induk hanya dapat melihat data agregat atau detail
+jika memiliki hak akses yang sah. - Satu orang dapat terdaftar pada
+beberapa unit tanpa harus membuat identitas orang yang berbeda. -
+Hubungan seseorang dengan tiap unit dan perannya harus disimpan
+terpisah. - Setiap organisasi/unit memiliki ID permanen yang tidak
+berubah ketika nama atau alamat berubah. - Sediakan status aktif,
+nonaktif, arsip, dan proses pemindahan kepemilikan/pengelola yang
+tercatat.
+
+Jenis lembaga harus menggunakan kode terstruktur (institution_type),
+bukan hanya nama bebas.
+
+Jenis yang disarankan: - MASJID - MUSHOLA - TPQ - TPA - LPQ_OTHER -
+MADRASAH_FORMAL_MI - MADRASAH_FORMAL_MTS - MADRASAH_FORMAL_MA -
+MADRASAH_DINIYAH_ULA - MADRASAH_DINIYAH_WUSTHA - MADRASAH_DINIYAH_ULYA -
+PESANTREN - COMMUNITY - RT_RW - SOCIAL_ORGANIZATION - OTHER
+
+Catatan: Istilah “madrasah” harus dibedakan antara madrasah formal dan
+Madrasah Diniyah Takmiliyah. Jangan menyatukan keduanya dalam satu alur
+operasional tanpa konfigurasi.
+
+======================================================================
+5. SISTEM MODUL DAN MENU DINAMIS
+======================================================================
+
+Menu umum: - Beranda / Dashboard - Profil lembaga - Anggota / Peserta -
+Kas / Keuangan - Kegiatan - Jadwal - Waktu Ibadah - Pengumuman -
+Dokumen - Laporan - Pengaturan
+
+Menu masjid/mushola: - Jamaah - Pengurus - Imam dan khatib - Muadzin -
+Jadwal imam/khatib - Jadwal kajian - Inventaris dan fasilitas -
+Pemeliharaan - Kegiatan Ramadhan dan hari besar
+
+Menu TPQ/TPA/LPQ: - Santri - Wali santri - Ustaz/ustazah -
+Kelas/kelompok belajar - Jadwal belajar - Absensi - Perkembangan baca
+Al-Qur’an - Tahsin dan tahfiz - Evaluasi pembelajaran - Pengumuman
+kepada wali santri
+
+Menu madrasah formal: - Siswa - Wali murid - Guru dan tenaga
+kependidikan - Kelas/rombongan belajar - Mata pelajaran - Jadwal
+pelajaran - Absensi - Penilaian - Rapor - Kalender akademik - Kegiatan
+sekolah
+
+Menu Madrasah Diniyah: - Santri - Wali santri - Ustaz/ustazah -
+Tingkat/kelas - Mata pelajaran atau kitab - Jadwal - Absensi -
+Evaluasi - Kenaikan tingkat
+
+Menu pesantren: - Santri - Wali santri - Pengasuh dan ustaz - Asrama -
+Gedung/kamar - Penempatan kamar - Kajian kitab - Tahfiz - Absensi - Izin
+keluar/pulang - Konsumsi - Kesehatan/kebersihan (data minimal dan
+terbatas) - Inventaris - Kegiatan pesantren
+
+Menu komunitas sosial/RT/RW: - Warga/anggota - Pengurus - Kas/iuran -
+Agenda - Pengumuman - Aspirasi/laporan - Inventaris - Kegiatan sosial -
+Bantuan sosial dengan pembatasan akses data penerima
+
+Prinsip menu: - Menu muncul berdasarkan jenis lembaga, modul aktif, dan
+hak akses. - Jangan menampilkan semua menu kepada semua pengguna. -
+Pengguna dapat memiliki peran berbeda pada unit yang berbeda. - Modul
+dapat dinyalakan/dimatikan tanpa merusak data modul lain. - Menu yang
+dinonaktifkan tidak boleh menghapus data historisnya.
+
+======================================================================
+6. SISTEM KEUANGAN DAN KAS
+======================================================================
+
+Gunakan satu mesin pencatatan keuangan dengan template kategori sesuai
+jenis lembaga.
+
+Fitur dasar: - Pemasukan - Pengeluaran - Transfer antarpos (dengan
+otorisasi dan jejak audit) - Saldo per kas/rekening/pos - Kategori
+transaksi - Bukti transaksi - Catatan dan lampiran - Periode laporan -
+Rekap harian, bulanan, tahunan - Ekspor laporan - Persetujuan transaksi
+jika diperlukan - Koreksi melalui transaksi pembalik, bukan menghapus
+transaksi final - Audit log yang tidak dapat diubah pengguna biasa -
+Status draft, menunggu persetujuan, disetujui, ditolak, dibatalkan, dan
+tersinkron
+
+Contoh kategori masjid/mushola: - Infak - Sedekah - Wakaf (pencatatan
+sesuai ketentuan dan peruntukannya) - Operasional - Listrik dan air -
+Kebersihan - Pemeliharaan - Pembangunan - Kegiatan - Pendidikan - Dana
+terikat/amanah khusus
+
+Contoh kategori TPQ: - Administrasi pendidikan - Iuran operasional (jika
+memang ditetapkan lembaga) - Buku dan alat belajar - Honor pengajar -
+Kegiatan santri - Bantuan pendidikan - Operasional kelas
+
+Contoh kategori madrasah: - Administrasi pendidikan - Kegiatan belajar -
+Bahan ajar - Honor tenaga pendidikan - Pemeliharaan - Beasiswa/bantuan -
+Kegiatan siswa
+
+Contoh kategori pesantren: - Administrasi santri - Konsumsi - Asrama -
+Pendidikan dan kitab - Kegiatan santri - Kebersihan - Pemeliharaan -
+Bantuan santri - Kesehatan sesuai kebutuhan dan aturan akses
+
+Contoh kategori komunitas: - Iuran warga - Keamanan - Kebersihan -
+Sosial - Kegiatan - Pemeliharaan fasilitas - Bantuan darurat
+
+Ketentuan: - Kategori hanyalah template; lembaga dapat menyesuaikan. -
+Aplikasi tidak boleh menetapkan pungutan wajib secara otomatis. - Dana
+dengan tujuan khusus harus dipisahkan dan tidak boleh dialihkan tanpa
+persetujuan sesuai amanah pemberi dana dan aturan yang berlaku. - Dana
+komunitas tetap milik/pengelolaan komunitas, bukan milik operator
+platform. - Keuangan platform harus berada dalam pembukuan terpisah. -
+Jangan mencampur dana sponsor platform dengan kas masjid, TPQ, madrasah,
+pesantren, atau komunitas. - Jangan mengaktifkan fitur pengumpulan
+donasi publik, crowdfunding, atau pembayaran donasi untuk Amanah sebelum
+telaah hukum dan perizinan selesai. - Aplikasi adalah alat pencatatan
+dan tata kelola, bukan kustodian atau pemegang uang komunitas.
+
+======================================================================
+7. PERAN DAN HAK AKSES
+======================================================================
+
+Peran platform: - Platform Owner / Super Admin - Platform Support (akses
+terbatas dan tercatat) - Platform Finance (khusus keuangan platform) -
+Platform Auditor
+
+Peran tingkat organisasi/unit: - Owner/Penanggung jawab -
+Ketua/Kepala/Pengasuh - Pengurus/Manajemen - Bendahara - Sekretaris -
+Auditor/Pemeriksa - Guru/Ustaz/Pengajar - Wali santri/wali murid -
+Anggota/Jamaah/Santri/Siswa - Publik (hanya informasi yang memang
+dipublikasikan)
+
+Aturan: - Hak akses ditentukan per organisasi/unit. - Prinsip least
+privilege: akses minimum sesuai tugas. - Bendahara tidak otomatis dapat
+mengubah pengaturan seluruh lembaga. - Guru hanya melihat peserta/kelas
+yang ditugaskan. - Wali hanya melihat anak yang terhubung secara sah. -
+Anggota tidak dapat melihat data pribadi anggota lain kecuali memang
+diizinkan. - Akses platform support tidak boleh menjadi akses bebas ke
+seluruh data privat. - Akses istimewa harus memerlukan alasan,
+persetujuan bila perlu, dan audit log. - Sediakan pencabutan
+sesi/perangkat dan perubahan peran.
+
+======================================================================
+8. PERLINDUNGAN DATA ANAK DAN PRIVASI
+======================================================================
+
+Karena TPQ, madrasah, dan pesantren dapat mengelola data anak: - Akun
+anak dan aksesnya harus berada dalam kendali wali atau pengelola sah
+sesuai kebutuhan. - Data santri/siswa tidak boleh tampil secara
+publik. - Nilai, rapor, absensi, alamat, nomor telepon, dan data
+keluarga hanya dapat diakses pihak berwenang. - Wali hanya memperoleh
+akses terhadap anak yang terhubung dengannya. - Jangan menggunakan
+profil atau data pembelajaran anak untuk penargetan iklan. - Hindari
+pengumpulan data kesehatan; jika benar-benar diperlukan, batasi data dan
+akses. - Batasi ekspor dan unduhan dokumen sensitif. - Catat akses,
+perubahan, ekspor, dan penghapusan data penting. - Sediakan kebijakan
+retensi dan prosedur koreksi/penghapusan sesuai kewajiban hukum. -
+Jangan mengklaim aplikasi sebagai sistem resmi EMIS atau sistem
+perizinan pemerintah. - Jangan melakukan integrasi pemerintah tanpa API
+resmi dan otorisasi yang sah. - Jangan menampilkan data pribadi dalam
+dashboard publik atau statistik sponsor.
+
+======================================================================
+9. MODUL WAKTU IBADAH DAN NOTIFIKASI SHOLAT
+======================================================================
+
+Tujuan: Memberikan jadwal sholat berdasarkan lokasi komunitas atau
+lokasi pilihan pengguna, dengan notifikasi sebelum dan saat masuk waktu
+sholat.
+
+Pilihan lokasi: 1. Mengikuti lokasi lembaga. 2. Menggunakan lokasi
+perangkat setelah izin diberikan. 3. Memilih kabupaten/kota atau lokasi
+secara manual.
+
+Simpan konfigurasi: - Latitude dan longitude jika diperlukan. - Negara,
+provinsi, kabupaten/kota. - IANA timezone. - Sumber jadwal. - Metode
+perhitungan. - Metode Ashar. - Penyesuaian menit per waktu sholat. -
+Tanggal berlaku dan waktu pembaruan. - Preferensi notifikasi
+masing-masing pengguna.
+
+Jadwal: - Subuh - Dzuhur - Ashar - Maghrib - Isya - Informasi Hijriah
+jika sumber tersedia dan valid
+
+Sumber Indonesia: - Utamakan sumber resmi Kementerian Agama, khususnya
+layanan SIHAT/Bimas Islam. - Periksa ketentuan API, permohonan akses,
+token, batas penggunaan, dan kewajiban atribusi. - Jangan menggunakan
+endpoint privat atau melakukan scraping yang melanggar ketentuan. - Jika
+akses API resmi belum diperoleh, gunakan widget atau sumber publik yang
+memang diizinkan. - Simpan cache jadwal agar dapat dilihat offline. -
+Tampilkan sumber dan metode jadwal kepada pengguna.
+
+Sumber global: - Jangan mengunci metode perhitungan Indonesia untuk
+semua negara. - Sediakan pilihan sumber/metode sesuai negara dan
+preferensi lembaga. - Simpan timezone berbasis IANA, bukan hanya offset
+UTC tetap.
+
+Notifikasi default yang dapat diubah: A. Lima menit sebelum: “Sebentar
+lagi waktu Dzuhur. Mari bersiap menunaikan sholat.” B. Saat masuk waktu:
+“Telah masuk waktu Dzuhur. Mari kita menunaikan sholat.”
+
+Pengguna dapat: - Mengaktifkan atau menonaktifkan notifikasi per waktu
+sholat. - Mengatur pengingat T-5 atau interval lain jika disediakan. -
+Memilih teks saja, suara, atau keduanya. - Mengatur volume dan durasi
+suara. - Menguji suara. - Memilih jenis audio yang memiliki izin
+penggunaan. - Mengatur jadwal iqamah secara terpisah dari waktu adzan. -
+Mengatur mode senyap, misalnya saat kegiatan belajar atau rapat.
+
+Audio dan teks berjalan: - Sediakan audio adzan atau pengingat yang hak
+penggunaannya jelas. - Sediakan teks berjalan/running text untuk layar
+dashboard atau layar pengumuman. - Audio tidak boleh mengganggu kegiatan
+belajar atau pengguna yang memilih mode senyap. - Jangan mengklaim audio
+akan selalu berbunyi ketika PWA ditutup. Browser dan sistem operasi
+membatasi autoplay/background audio. - Prioritaskan notifikasi teks/push
+yang didukung sistem.
+
+Arsitektur notifikasi: - Web Push API. - Service Worker. - Cloudflare
+Worker sebagai endpoint pengelola subscription dan pengiriman. -
+Database subscription. - Scheduler berbasis waktu dan timezone. -
+Cloudflare Cron Trigger bila sesuai. - Log notifikasi. - Idempotency key
+untuk mencegah duplikasi. - Mekanisme retry dan pembersihan subscription
+yang kedaluwarsa. - Preferensi per pengguna dan per komunitas. -
+Pengiriman berdasarkan jadwal lokal masing-masing zona waktu.
+
+Perhatian waktu: - Cloudflare Cron berjalan berdasarkan UTC. - Konversi
+waktu lokal harus memperhitungkan tanggal, timezone, dan perubahan
+aturan zona waktu. - Jangan memakai offset tetap seperti UTC+7 sebagai
+pengganti timezone untuk semua lokasi. - Hindari notifikasi ganda jika
+pengguna mengikuti beberapa komunitas dengan lokasi yang sama. - PWA
+harus meminta izin notifikasi secara jelas dan setelah tindakan
+pengguna. - Push bergantung pada izin, subscription aktif, jaringan, dan
+kebijakan OS/baterai; waktu kedatangan tidak dapat dijamin tepat pada
+detik yang sama. - Saat aplikasi terbuka, timer lokal dapat menjadi
+pelengkap, bukan satu-satunya mekanisme. - Jangan mengandalkan Periodic
+Background Sync sebagai fondasi produksi. - Untuk iPhone/iPad, dukungan
+Web Push pada web app memerlukan aplikasi ditambahkan ke Home Screen dan
+izin pengguna pada versi sistem yang mendukungnya (iOS/iPadOS 16.4 atau
+lebih baru).
+
+======================================================================
+10. PWA, OFFLINE-FIRST, DAN SINKRONISASI
+======================================================================
+
+Target: - Installable PWA. - Mobile-first dan responsif. - Dapat dipakai
+saat koneksi internet terputus. - Data lokal tersimpan aman dan dapat
+disinkronkan saat online. - Mempertahankan pengalaman aplikasi yang
+sudah berjalan.
+
+Komponen: - Service Worker - Cache Storage untuk aset aplikasi -
+IndexedDB untuk data operasional lokal - Outbox untuk perubahan yang
+menunggu sinkronisasi - API sinkronisasi bila dibutuhkan - Database
+server untuk data bersama - R2 untuk file/lampiran bila dibutuhkan
+
+Status sinkronisasi: - PENDING_SYNC - SYNCING - SYNCED - CONFLICT -
+FAILED
+
+Aturan sinkronisasi: - Setiap record memiliki ID stabil yang dibuat
+secara aman. - Operasi harus idempotent agar pengiriman ulang tidak
+menggandakan transaksi. - Gunakan sinkronisasi inkremental. - Catat
+waktu perubahan, versi, perangkat, dan aktor. - Konflik data keuangan
+tidak boleh diselesaikan dengan last-write-wins. - Sediakan antrean
+retry dan tampilan status yang mudah dipahami. - Pengguna harus tahu
+data mana yang belum tersinkron. - Jangan menghapus data lokal sebelum
+sinkronisasi dan verifikasi berhasil. - Sediakan backup dan pemulihan
+yang teruji.
+
+Keamanan lokal: - Jangan menyimpan password dalam bentuk teks. -
+Lindungi token dan sesi. - Pertimbangkan enkripsi untuk data lokal
+sensitif jika layak secara teknis. - Sediakan logout dan pencabutan
+perangkat. - Jelaskan konsekuensi menghapus data aplikasi kepada
+pengguna.
+
+======================================================================
+11. ARSITEKTUR DATA TINGKAT TINGGI
+======================================================================
+
+Tabel/entitas konseptual (nama final mengikuti audit skema lama):
+
+-   users
+-   user_sessions
+-   organizations
+-   organization_units
+-   institution_profiles
+-   institution_modules
+-   memberships
+-   roles
+-   permissions
+-   role_permissions
+-   member_profiles
+-   guardians
+-   guardian_student_links
+-   classes
+-   class_memberships
+-   staff_assignments
+-   schedules
+-   attendance_records
+-   learning_records
+-   assessments
+-   announcements
+-   activities
+-   finance_accounts
+-   finance_categories
+-   finance_transactions
+-   finance_transaction_lines (jika diperlukan)
+-   finance_attachments
+-   finance_approvals
+-   audit_logs
+-   prayer_locations
+-   prayer_calculation_settings
+-   prayer_schedules
+-   notification_preferences
+-   push_subscriptions
+-   notification_jobs
+-   notification_logs
+-   files_metadata
+-   platform_sponsors
+-   sponsor_campaigns
+-   platform_finance_records
+-   sync_devices
+-   sync_outbox
+-   sync_conflicts
+
+Ketentuan: - Entitas milik unit harus memiliki organization_id/unit_id
+atau relasi tenant yang setara. - Setiap query dan operasi server wajib
+memeriksa otorisasi tenant. - Jangan mengandalkan filter di sisi
+frontend sebagai pengamanan. - Gunakan foreign key, indeks, constraint,
+dan transaksi database sesuai kebutuhan. - Jangan membuat migrasi
+destruktif. - Jangan mengubah ID atau menghapus data historis tanpa
+strategi migrasi dan persetujuan.
+
+======================================================================
+12. KEAMANAN, AUDIT, DAN TATA KELOLA
+======================================================================
+
+Wajib: - Validasi input pada server. - Otorisasi di server untuk setiap
+operasi sensitif. - Pembatasan percobaan login dan proteksi abuse. -
+Proteksi XSS, CSRF, injection, dan kebocoran konfigurasi. - Rahasia/API
+token tidak boleh masuk repository publik. - Audit log untuk transaksi,
+perubahan hak akses, ekspor, dan tindakan admin. - Backup terjadwal dan
+uji restore. - Retensi log dan data. - Pemantauan error dan penggunaan
+layanan. - Pembatasan ukuran dan jenis file. - Pengamanan file privat. -
+Kebijakan penghapusan akun dan data. - Penanganan insiden dan pencabutan
+sesi.
+
+Dashboard platform hanya boleh menampilkan statistik agregat: - Jumlah
+komunitas/lembaga - Komunitas aktif - Jumlah anggota agregat - Modul
+yang digunakan - Jumlah sponsor - Pemasukan dan pengeluaran platform -
+Penggunaan infrastruktur
+
+Jangan menampilkan data privat anggota atau transaksi komunitas kepada
+sponsor.
+
+======================================================================
+13. SPONSOR DAN KEUANGAN PLATFORM
+======================================================================
+
+Pendanaan awal platform dapat menggunakan sponsor/endorsement yang
+benar-benar merupakan jasa promosi.
+
+Wajib: - Ada identitas sponsor. - Ada kontrak atau kesepakatan yang
+jelas. - Ada jenis deliverable, misalnya penempatan logo atau materi
+promosi. - Ada periode penayangan. - Ada nilai dan bukti pembayaran. -
+Ada bukti bahwa layanan promosi benar-benar diberikan. - Konten sponsor
+diberi label yang jelas. - Ada mekanisme penolakan dan pelaporan
+sponsor. - Sponsor tidak mendapat akses ke data pribadi anggota. -
+Sponsor tidak dapat memengaruhi catatan kas komunitas.
+
+Kategori sponsor yang dilarang: - Perjudian - Pinjaman berbunga/riba -
+Pornografi - Alkohol - Penipuan - Aktivitas ilegal - Produk atau klaim
+yang menyesatkan - Konten yang mengeksploitasi agama atau anak
+
+Jangan menggunakan testimoni palsu, klaim palsu, manipulasi agama, atau
+janji pahala karena membeli produk.
+
+Keuangan platform: - Buku kas platform terpisah dari kas komunitas. -
+Biaya hosting, domain, operasional, dan pendapatan sponsor dicatat
+terpisah. - Jangan menyediakan tombol donasi publik/crowdfunding sebelum
+telaah hukum dan izin selesai. - Jangan mengganti label donasi menjadi
+“dukungan” hanya untuk menghindari ketentuan pengumpulan uang publik.
+
+======================================================================
+14. KEPATUHAN DAN PRINSIP AMANAH
+======================================================================
+
+Hal yang harus ditinjau sebelum layanan dijalankan secara luas: -
+Kewajiban PSE Lingkup Privat dan ketentuan sistem elektronik yang
+berlaku. - OSS/NIB/KBLI dan bentuk kegiatan usaha yang sesuai. - Pajak
+dan pembukuan pendapatan sponsor. - Perlindungan data pribadi dan
+kebijakan privasi. - Syarat penggunaan, perjanjian layanan, dan tanggung
+jawab pengelola. - Ketentuan pengumpulan uang/barang publik apabila
+suatu saat fitur tersebut dipertimbangkan. - Ketentuan pendidikan dan
+perizinan lembaga yang menggunakan aplikasi. - Ketentuan penggunaan data
+dan integrasi pemerintah.
+
+Prinsip muamalah: - Amanah dan transparansi. - Kejelasan akad dan
+deliverable. - Menghindari riba, gharar, penipuan, dan manipulasi. -
+Menjaga privasi. - Mencegah fitnah, hoaks, perundungan, dan
+penyalahgunaan data. - Dana terikat harus dikelola sesuai tujuan yang
+disepakati.
+
+Dokumen ini adalah blueprint teknis dan tata kelola, bukan pendapat
+hukum atau fatwa. Tinjauan ahli hukum dan fiqih muamalah tetap
+diperlukan sebelum kegiatan komersial atau pengumpulan dana dilakukan.
+
+======================================================================
+15. STRATEGI CLOUDFLARE DAN BIAYA
+======================================================================
+
+Gunakan layanan sesuai kebutuhan yang sudah dibuktikan: - Workers Static
+Assets untuk aset PWA. - Workers untuk API dan pengiriman push bila
+dibutuhkan. - D1 untuk data relasional bila cocok dengan skema dan
+skala. - R2 untuk berkas/lampiran jika dibutuhkan. - Cron Triggers untuk
+pekerjaan terjadwal. - Durable Objects hanya jika kebutuhan koordinasi
+real-time benar-benar ada.
+
+Jangan menambahkan layanan hanya karena tersedia.
+
+Wajib dirancang: - Batas request dan proteksi abuse. - Batas ukuran
+upload. - Pagination dan query efisien. - Indeks database. - Cache yang
+tepat. - Pemantauan pemakaian kuota. - Alarm kapasitas dan biaya. -
+Kebijakan retensi data. - Strategi backup/restore. - Rencana migrasi
+jika batas layanan tercapai.
+
+Kuota layanan Cloudflare dapat berubah. Verifikasi harga dan batas
+terbaru sebelum keputusan produksi. Kuota satu akun dipakai bersama oleh
+seluruh aplikasi yang berada pada akun tersebut.
+
+======================================================================
+16. TAHAPAN PENGEMBANGAN
+======================================================================
+
+Tahap 0 - Audit tanpa perubahan: - Audit repository, arsitektur, data,
+keamanan, PWA, deployment, dan biaya. - Inventaris fitur lama. -
+Identifikasi risiko dan utang teknis. - Hasilkan laporan dan rencana
+migrasi. - Tunggu persetujuan.
+
+Tahap 1 - Fondasi: - Model organisasi dan unit. - Keanggotaan
+multi-unit. - Role dan permission. - Tenant isolation. - Konfigurasi
+modul.
+
+Tahap 2 - Menu dan profil lembaga: - Menu dinamis. - Profil masjid, TPQ,
+madrasah, pesantren, komunitas. - Pengaturan per unit.
+
+Tahap 3 - Keuangan: - Mesin kas umum. - Template kategori. - Dana
+terikat. - Persetujuan dan audit. - Laporan dan ekspor.
+
+Tahap 4 - Operasional pendidikan: - Santri/siswa. - Wali. - Kelas. -
+Jadwal. - Absensi. - Pembelajaran dan evaluasi. - Modul pesantren.
+
+Tahap 5 - Waktu ibadah: - Lokasi dan timezone. - Sumber jadwal. - Cache
+offline. - Preferensi pengguna.
+
+Tahap 6 - Notifikasi: - Web Push. - T-5 menit. - Saat masuk waktu. -
+Pencegahan duplikasi. - Log, retry, dan pengelolaan subscription.
+
+Tahap 7 - Audio dan running text: - Audio dengan hak penggunaan. - Mode
+senyap. - Uji suara. - Running text.
+
+Tahap 8 - Sponsor dan dashboard platform: - Pengelolaan sponsor. - Buku
+kas platform. - Statistik agregat. - Transparansi penggunaan.
+
+Tahap 9 - Penguatan: - Integrasi resmi bila diizinkan. - Dukungan
+multi-negara. - Peningkatan skala dan opsi self-hosted. - AI atau fitur
+real-time hanya setelah kebutuhan, keamanan, dan biaya dinilai.
+
+======================================================================
+17. KRITERIA PENERIMAAN DAN PENGUJIAN
+======================================================================
+
+Uji minimal: - Fitur lama tetap berjalan. - Data lama tetap utuh. -
+Migrasi dapat diulang dengan aman atau memiliki mekanisme idempotent. -
+Pengguna tidak dapat membaca data tenant lain. - Hak akses setiap peran
+sesuai matriks. - Satu orang dapat terhubung ke beberapa unit. - Menu
+dinamis sesuai jenis lembaga dan peran. - Transaksi keuangan tidak
+hilang atau terduplikasi. - Konflik transaksi ditangani secara aman. -
+Data lokal dapat digunakan offline. - Sinkronisasi berjalan saat
+online. - Kegagalan jaringan tidak menghilangkan antrean. - Jadwal
+sholat sesuai lokasi dan tanggal uji. - Konversi timezone benar. -
+Notifikasi T-5 dan tepat waktu tidak ganda. - Subscription kedaluwarsa
+ditangani. - Pengguna dapat mematikan notifikasi. - Audio tidak
+dipaksakan saat aplikasi ditutup. - Data anak tidak terlihat publik. -
+Backup dapat dipulihkan. - Tidak ada secret dalam repository. - Build,
+lint, test, dan deployment preview berhasil sebelum produksi. - Produksi
+hanya setelah persetujuan eksplisit.
+
+======================================================================
+18. INSTRUKSI KEPADA AI AGENT - TAHAP AUDIT SAJA
+======================================================================
+
+SALIN SELURUH BAGIAN INI KE AI AGENT.
+
+PERAN: Anda adalah senior software architect, security engineer,
+database migration specialist, PWA engineer, dan auditor teknis untuk
+proyek Amanah Community.
+
+KONTEKS: Proyek sudah berjalan pada:
+https://mushola.qiqinas.workers.dev/ Repository:
+https://github.com/PICBE/mushola
+
+Tugas Anda adalah mengaudit dan menyiapkan rancangan pengembangan
+berdasarkan dokumen MASTER BLUEPRINT AMANAH COMMUNITY v2.1 ini.
+
+PERINTAH PALING PENTING: INI HANYA TAHAP AUDIT DAN PERENCANAAN. DILARANG
+mengubah kode, file konfigurasi, database, skema, data, branch,
+workflow, secrets, atau deployment. DILARANG menjalankan migrasi.
+DILARANG melakukan commit atau push. DILARANG melakukan deployment
+preview maupun produksi. DILARANG menghapus, mengganti nama,
+memindahkan, atau memformat ulang file proyek. DILARANG meminta atau
+menampilkan secret/token/password. Jika ada perintah/tool yang
+berpotensi mengubah data, jangan jalankan. Laporkan saja.
+
+LANGKAH AUDIT:
+
+A. Pemeriksaan awal yang aman 1. Periksa repository, branch aktif,
+commit terakhir, dan git status. 2. Catat semua file modified, staged,
+untracked, dan ignored yang relevan. 3. Jangan mengubah atau
+membersihkan perubahan yang sudah ada. 4. Identifikasi framework,
+bahasa, package manager, build tool, struktur folder, dan entry point.
+5. Identifikasi cara deployment GitHub ke Cloudflare. 6. Jangan
+menganggap file yang tidak terlihat berarti tidak ada.
+
+B. Inventaris aplikasi saat ini 1. Daftar semua halaman, menu, modul,
+dan fitur yang benar-benar ada. 2. Petakan alur pengguna dan peran yang
+sudah berjalan. 3. Identifikasi seluruh penyimpanan data: IndexedDB,
+localStorage, Cache Storage, D1, R2, atau lainnya. 4. Catat nama
+database, tabel, object store, indeks, relasi, dan versi skema tanpa
+mengubahnya. 5. Identifikasi Service Worker, manifest, strategi cache,
+offline fallback, dan mekanisme update. 6. Identifikasi API dan
+integrasi eksternal. 7. Petakan seluruh fitur ke blueprint: sudah ada,
+sebagian, belum ada, atau tidak relevan.
+
+C. Audit data dan migrasi 1. Tentukan data lama yang wajib
+dipertahankan. 2. Identifikasi risiko kehilangan data, perubahan ID,
+duplikasi, dan inkonsistensi. 3. Rancang strategi migrasi
+non-destruktif. 4. Tentukan backup sebelum migrasi dan prosedur restore.
+5. Buat rencana migrasi bertahap dan rollback. 6. Jangan menjalankan
+migrasi atau membuat file migrasi.
+
+D. Audit keamanan dan privasi 1. Periksa autentikasi, sesi, otorisasi,
+validasi input, dan pembatasan akses. 2. Periksa apakah data antar
+komunitas dapat bocor. 3. Periksa perlindungan data anak dan data
+keuangan. 4. Periksa XSS, injection, CSRF, file upload, konfigurasi
+CORS, dan rate limiting sesuai teknologi yang digunakan. 5. Periksa
+penyimpanan token/secret tanpa menampilkan nilainya. 6. Periksa audit
+log dan proses backup. 7. Bedakan temuan yang terbukti dari risiko yang
+masih perlu verifikasi.
+
+E. Audit PWA dan offline-first 1. Periksa manifest dan kemampuan
+instalasi. 2. Periksa strategi cache dan update Service Worker. 3.
+Periksa IndexedDB dan konsistensi data offline. 4. Periksa antrean
+sinkronisasi, retry, idempotency, dan konflik. 5. Identifikasi kondisi
+yang berpotensi membuat data hilang atau transaksi ganda. 6. Jangan
+mengubah Service Worker yang saat ini telah dinyatakan normal oleh
+pengguna tanpa bukti masalah baru.
+
+F. Audit arsitektur multi-lembaga Rancang bagaimana aplikasi dapat
+mendukung: - Masjid dan mushola. - TPQ/TPA/LPQ. - Madrasah formal
+MI/MTs/MA. - Madrasah Diniyah Takmiliyah Ula/Wustha/Ulya. - Pondok
+pesantren. - Komunitas warga/RT/RW/sosial. - Organisasi induk dengan
+beberapa unit.
+
+Evaluasi model organisasi, unit, keanggotaan multi-unit, identitas
+orang, tenant isolation, role dan permission.
+
+G. Audit keuangan Petakan sistem kas yang ada dan rancang satu finance
+engine dengan kategori sesuai tipe lembaga. Perhatikan dana terikat,
+persetujuan, audit, transaksi pembalik, bukti transaksi, laporan, dan
+pemisahan kas platform dari kas komunitas. Jangan menambahkan tombol
+donasi publik atau crowdfunding.
+
+H. Audit waktu ibadah dan notifikasi Rancang modul jadwal sholat
+berbasis lokasi dan timezone: - Sumber resmi Indonesia jika aksesnya
+sah. - Sumber/metode yang dapat dikonfigurasi untuk negara lain. -
+Lokasi lembaga atau lokasi pilihan pengguna. - Cache jadwal offline. -
+Notifikasi T-5 menit dan saat masuk waktu. - Web Push, Service Worker,
+Worker, database subscription, Cron Trigger, timezone-aware scheduler. -
+Idempotency, retry, log, dan pencegahan duplikasi. - Preferensi
+pengguna. - Audio adzan dan running text dengan batasan browser/OS.
+Jangan mengirim notifikasi sungguhan dan jangan meminta izin push dari
+pengguna pada tahap audit.
+
+I. Audit Cloudflare dan biaya Identifikasi layanan yang benar-benar
+dipakai, batas dan risiko kuota, potensi biaya, penggunaan storage,
+request, cron, dan strategi pengendalian. Jangan mengubah konfigurasi
+akun Cloudflare.
+
+J. Hasil yang WAJIB diserahkan Buat laporan dengan struktur:
+
+1.  Ringkasan eksekutif.
+2.  Kondisi teknis aplikasi saat ini.
+3.  Inventaris seluruh fitur dan menu.
+4.  Peta struktur repository.
+5.  Peta penyimpanan dan database.
+6.  Daftar data yang wajib dipertahankan.
+7.  Temuan keamanan berdasarkan tingkat kritis/tinggi/sedang/rendah.
+8.  Audit PWA dan offline-first.
+9.  Kesenjangan terhadap blueprint v2.1.
+10. Usulan arsitektur multi-organisasi dan multi-unit.
+11. ERD konseptual dan penjelasan relasi.
+12. Matriks role-permission per jenis lembaga.
+13. Peta menu dan modul dinamis.
+14. Rancangan mesin keuangan dan kategori.
+15. Rancangan waktu ibadah dan notifikasi.
+16. Rancangan sinkronisasi offline dan konflik data.
+17. Rancangan pemisahan data platform dan komunitas.
+18. Analisis Cloudflare, kuota, dan risiko biaya.
+19. Strategi backup, migrasi, dan rollback.
+20. Daftar risiko dan mitigasi.
+21. Roadmap implementasi bertahap.
+22. Rencana pengujian dan kriteria penerimaan.
+23. Daftar pertanyaan/keputusan yang memerlukan persetujuan pemilik
+    proyek.
+
+FORMAT TEMUAN: Untuk setiap temuan tuliskan: - ID temuan. - Lokasi
+file/komponen/tabel yang relevan. - Kondisi yang ditemukan. - Bukti
+teknis. - Dampak. - Tingkat risiko. - Rekomendasi. - Apakah perlu
+keputusan pemilik proyek.
+
+BATASAN KERJA: - Jangan mengarang fitur yang belum ditemukan. - Jangan
+menyatakan aman tanpa bukti. - Jangan mengubah apa pun. - Jangan
+menghapus perubahan lokal. - Jangan membuat commit/push. - Jangan
+melakukan deployment. - Jangan mengaktifkan pembayaran, donasi publik,
+crowdfunding, atau sponsor secara otomatis. - Jangan memasukkan data
+pribadi nyata ke laporan. - Jangan menyalin nilai secret/token/password
+ke laporan.
+
+AKHIR PEKERJAAN: Setelah laporan selesai, berhenti dan tunggu
+persetujuan pemilik proyek. Jangan mulai implementasi sampai pemilik
+proyek menyetujui ruang lingkup, urutan, dan rencana migrasi secara
+eksplisit.
+
+======================================================================
+19. KEPUTUSAN YANG HARUS DIKONFIRMASI SEBELUM IMPLEMENTASI
+======================================================================
+
+Setelah audit, pemilik proyek akan meninjau: - Apakah organisasi induk
+dan unit menjadi model utama. - Jenis lembaga yang diprioritaskan pada
+rilis pertama. - Apakah modul pendidikan dimulai dari TPQ terlebih
+dahulu. - Kategori keuangan awal per lembaga. - Sumber jadwal sholat dan
+metode perhitungan yang dipilih. - Apakah notifikasi default T-5 dan
+saat masuk waktu. - Pilihan audio dan hak penggunaan. - Batas data yang
+dapat dilihat organisasi induk. - Kebijakan akun wali dan anak. - Model
+hosted dan self-hosted. - Kebijakan sponsor. - Persyaratan legal dan
+privasi sebelum produksi.
+
+Tidak ada keputusan tersebut yang boleh diasumsikan oleh AI Agent.
+
+======================================================================
+20. PENUTUP
+======================================================================
+
+Amanah Community harus tumbuh secara bertahap, menjaga kepercayaan, dan
+tidak mengorbankan data lama demi fitur baru.
+
+Urutan kerja yang benar: AUDIT -> LAPORAN -> REVIEW PEMILIK ->
+PERSETUJUAN -> BACKUP -> IMPLEMENTASI BERTAHAP -> PENGUJIAN -> PREVIEW
+-> PERSETUJUAN PRODUKSI -> DEPLOYMENT.
+
+Dokumen ini menjadi baseline MASTER BLUEPRINT v2.1. Perubahan berikutnya
+harus diberi nomor versi dan catatan perubahan.
