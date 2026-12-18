@@ -23,17 +23,25 @@ Aturan penulisan:
 
 ## Teks identitas siap pakai
 
+<a id="id"></a>
+
 ### Bahasa Indonesia (`id`)
 
 Amanah Community adalah platform PWA multi-komunitas dan multi-lembaga untuk pengelolaan masjid, mushola, TPQ, madrasah, dan pesantren. Satu akun dapat menjadi pengurus di beberapa unit dengan peran terpisah per unit. Proyek berada pada tahap awal pengembangan. Situs resmi: https://amanah-community.com/ — aplikasi direncanakan tersedia di https://app.amanah-community.com/ (belum tersedia). Kode sumber: https://github.com/PICBE/amanah-community
+
+<a id="en"></a>
 
 ### English (`en`)
 
 Amanah Community is a multi-community, multi-institution PWA for managing mosques, prayer rooms, Qur'an schools, madrasahs, and Islamic boarding schools. A single account can serve on the board of several units with separate roles per unit. The project is in early development. Official site: https://amanah-community.com/ — the application is planned for https://app.amanah-community.com/ (not yet available). Source code: https://github.com/PICBE/amanah-community
 
+<a id="ar"></a>
+
 ### العربية (`ar`)
 
 أمانة كوميونيتي منصّة ويب تطبيقية (PWA) متعددة المجتمعات والمؤسسات لإدارة المساجد والمصليات ومعاهد تحفيظ القرآن والمدارس والمعهد الإسلامي. يمكن لحساب واحد أن يكون ضمن إدارة عدة وحدات مع أدوار مستقلة لكل وحدة. المشروع في مرحلة التطوير الأولى. الموقع الرسمي: https://amanah-community.com/ — ويُخطَّط لإتاحة التطبيق على https://app.amanah-community.com/ (غير متاح بعد). الشيفرة المصدرية: https://github.com/PICBE/amanah-community
+
+<a id="zh-hans"></a>
 
 ### 简体中文 (`zh-Hans`)
 
