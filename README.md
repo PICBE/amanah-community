@@ -11,7 +11,7 @@ Platform PWA multi-komunitas dan multi-lembaga untuk pengelolaan masjid, mushola
 | Subdomain aplikasi | https://app.amanah-community.com/ — **direncanakan, belum diterapkan** |
 | Repositori | https://github.com/PICBE/amanah-community |
 | Status | Tahap awal (Sprint 1–5, fondasi). Belum ada deployment produksi. |
-| Lisensi | **Belum ditetapkan** — pilihan antara MIT dan AGPL-3.0 masih terbuka |
+| Lisensi | MIT — lihat [`LICENSE`](LICENSE) |
 
 > Catatan kejujuran status: per 2026-12-18 domain `amanah-community.com` belum menunjuk ke aplikasi ini dan subdomain aplikasi belum menyajikan apa pun. Jangan menganggap proyek ini sudah meng-host pengguna. Rincian pembuktian ada di `docs/deployment/domain-plan.md`.
 
@@ -107,4 +107,6 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 
 ## Lisensi
 
-Belum ada berkas `LICENSE` di repositori ini. Sampai pemilik memilih, proyek **tidak** dapat disebut berlisensi OSI. Ringkasan pilihan ada di bagian akhir `docs/oss/claude-for-oss.md`.
+MIT. Lihat [`LICENSE`](LICENSE). Hak cipta 2026 PICBE.
+
+Lisensi ini permisif: siapa pun boleh memakai, mengubah, dan menjual versi turunan, selama berkas lisensi dan pemberitahuan hak cipta disertakan.

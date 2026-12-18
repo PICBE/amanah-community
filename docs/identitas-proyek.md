@@ -12,7 +12,7 @@ Satu sumber kebenaran untuk nama, domain, dan status proyek. Semua dokumen dan m
 | `appSubdomainStatus` | `planned` — belum diterapkan per 2026-12-18 |
 | `repository` | https://github.com/PICBE/amanah-community |
 | `projectStage` | tahap awal (fondasi Sprint 1–5) |
-| `license` | belum ditetapkan |
+| `license` | MIT (lihat `LICENSE`) |
 
 Aturan penulisan:
 

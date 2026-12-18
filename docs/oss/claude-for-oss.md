@@ -54,12 +54,12 @@ Dinilai jujur per 2026-12-18. Jangan mengarang angka.
 | Jalur Dampak Ekosistem 2.2 | **Dapat diajukan** — ini jalur yang realistis | Proyek menyasar kebutuhan operasional masjid, mushola, TPQ, madrasah, dan pesantren; bukan dependensi teknis bagi pengembang lain |
 | Akun GitHub ≥ 2 tahun | Perlu dipastikan pemilik | Akun `PICBE` — periksa tanggal pembuatan sendiri di pengaturan GitHub |
 | Aktivitas open source publik 90 hari terakhir | **Belum**, sampai repositori dipublikasikan | Repositori masih privat; setelah publik, commit dan rilis terhitung |
-| Proyek berlisensi OSI | **Belum terpenuhi** | Tidak ada berkas `LICENSE`. Ini penghalang paling nyata. |
+| Proyek berlisensi OSI | **Terpenuhi** | `LICENSE` berisi MIT; `package.json` menyatakan `"license": "MIT"` |
 | Orang perseorangan, 18+, bukan pihak Anthropic | Perlu konfirmasi pemilik | — |
 
-**Kesimpulan:** dua hal menghalangi, dan keduanya dapat diselesaikan: (a) repositori harus publik, (b) lisensi OSI harus dipasang. Selebihnya adalah penulisan penjelasan jalur 2.2 yang kuat.
+**Kesimpulan:** satu hal masih menghalangi: repositori harus **dipublikasikan**. Lisensi sudah terpasang (MIT), jadi syarat 2.3 butir 6 terpenuhi. Selebihnya adalah penulisan penjelasan jalur 2.2 yang kuat, plus memastikan akun GitHub berusia minimal dua tahun dan memiliki aktivitas kontribusi publik dalam 90 hari terakhir — yang baru terhitung setelah repositori publik.
 
-Penting: syarat 2.3 butir 6 menyebut "proyek berlisensi disetujui OSI". Selama `LICENSE` belum ada, proyek **tidak** boleh disebut "OSI-licensed" di mana pun, termasuk di README, deskripsi repositori, atau jawaban wawancara.
+Catatan kepatuhan: syarat 2.3 butir 6 menyebut "proyek berlisensi disetujui OSI". MIT adalah lisensi yang disetujui OSI, jadi sebutan "MIT-licensed" atau "open source" sekarang sah — tetapi **hanya** untuk repositori ini, bukan untuk proyek lama `PICBE/mushola` yang lisensinya tidak diketahui.
 
 ## 5. Kerangka penjelasan jalur Dampak Ekosistem (maks. 500 kata)
 
@@ -73,7 +73,7 @@ Teks berikut adalah kerangka untuk pemilik kembangkan dengan kata-kata sendiri. 
 >
 > Proyek berada pada tahap awal: fondasi Sprint 1–5, 103 tes otomatis lulus, belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi. Fitur keuangan/kas, inventaris, dan wakaf masih rencana, bukan fitur yang sudah ada. Domain resmi telah ditetapkan di https://amanah-community.com/ dan aplikasi direncanakan pada https://app.amanah-community.com/.
 >
-> Lisensi yang dipilih adalah [MIT / AGPL-3.0 — isi setelah pemilik memutuskan].
+> Lisensi yang dipilih adalah MIT (lihat `LICENSE`).
 
 Catatan penulisan: sebutkan status tahap awal secara eksplisit. Jangan mencantumkan jumlah pengguna, jumlah lembaga terdaftar, atau klaim deployment produksi tanpa bukti yang dapat diperiksa.
 
@@ -98,25 +98,22 @@ Wajib dijaga saat mengisi formulir atau menjawab pertanyaan lanjutan.
 - Sinkronisasi outbox lewat IndexedDB
 - Migrasi sesi ke cookie HttpOnly (usulan terpisah, lihat `docs/security/sesi-dan-token.md`)
 
-## 7. Pilihan lisensi yang menunggu keputusan pemilik
+## 7. Lisensi: sudah diputuskan (MIT)
 
-Belum diputuskan. Dua kandidat, dengan konsekuensi nyata:
+Pemilik memilih **MIT** pada 2026-12-18. Berkas yang sudah dibuat atau diperbarui:
 
-| | MIT | AGPL-3.0 |
-|---|---|---|
-| Sifat | Permisif | Copyleft kuat, termasuk pemakaian lewat jaringan |
-| Siapa pun boleh memakai di produk tertutup | ya | tidak; versi modifikasi yang dijalankan sebagai layanan wajib membuka kodenya |
-| Cocok bila | ingin pemakaian seluas mungkin, termasuk oleh vendor yang membangun layanan di atasnya | ingin mencegah pihak lain menjalankan versi modifikasi sebagai layanan tanpa memberi balik |
-| Beban bagi lembaga pengguna | tidak ada | tidak ada, selama mereka tidak menjalankan versi modifikasi sebagai layanan publik |
-| Penerimaan OSI | ya | ya |
+1. `LICENSE` — teks MIT lengkap, hak cipta 2026 PICBE (baru).
+2. `README.md` — bagian "Lisensi" dan tabel identitas menyebut MIT.
+3. `package.json` — kunci `license` disetel ke `MIT`.
+4. `docs/oss/claude-for-oss.md` — bagian 4, 5, dan 7 diperbarui.
 
-Keduanya memenuhi syarat butir 2.3.6. Setelah pemilik memilih, berkas yang akan dibuat atau diperbarui:
+Konsekuensi yang perlu disadari pemilik, karena ini pilihan yang mengikat:
 
-1. `LICENSE` — teks lisensi lengkap (baru).
-2. `README.md` — bagian "Lisensi" diganti dari "belum ditetapkan" menjadi lisensi terpilih, plus satu baris hak cipta.
-3. `package.json` — tambah kunci `license` (`MIT` atau `AGPL-3.0-only`).
-4. `docs/oss/claude-for-oss.md` — bagian 4 dan 7 diperbarui; kalimat penutup kerangka di bagian 5 diisi.
-5. Deskripsi repositori GitHub — boleh menyebut lisensi hanya setelah berkas terpasang.
+- Siapa pun boleh memakai Amanah Community, termasuk di dalam produk tertutup, dan boleh menjual layanan berbasis kode ini, **tanpa** berkewajiban membuka perubahan mereka.
+- Kewajiban satu-satunya bagi pihak yang memakai ulang: menyertakan berkas lisensi dan pemberitahuan hak cipta.
+- Kalau nanti muncul kekhawatiran tentang pihak lain menjalankan versi modifikasi sebagai layanan tanpa memberi balik, MIT **tidak** mencegahnya. Mengubah lisensi setelah ada kontributor lain memerlukan persetujuan mereka, jadi keputusan ini lebih baik dipertahankan.
+
+Yang belum dilakukan: mengubah deskripsi repositori di GitHub dan mempublikasikan repositori. Keduanya tindakan yang mengubah keadaan publik, jadi menunggu perintah pemilik.
 
 ## 8. Yang tidak dilakukan dalam tugas ini
 
