@@ -12,6 +12,7 @@
  */
 import puppeteer from 'puppeteer-core';
 import { DatabaseSync } from 'node:sqlite';
+import { pakaiBahasaIndonesia } from './helper-bahasa.mjs';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 const CHROME = process.env.CHROME;
@@ -40,6 +41,7 @@ const browser = await puppeteer.launch({
 
 try {
   const page = await browser.newPage();
+  await pakaiBahasaIndonesia(page); // UI mengikuti bahasa peramban; kunci ke Indonesia
   await page.setViewport({ width: 390, height: 844 });
   const galatKonsol = [];
   page.on('console', (m) => { if (m.type() === 'error') galatKonsol.push(m.text()); });

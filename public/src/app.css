@@ -287,6 +287,95 @@ input:focus, select:focus {
   gap: 0.5rem;
 }
 
+/* -------------------------------- Pemilih bahasa -------------------------------- */
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 0.4rem 0 0.5rem;
+  height: 38px;
+}
+
+.lang-switch-icon {
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+#lang-select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--text);
+  max-width: 6.5rem;
+  padding: 0 0.15rem;
+  cursor: pointer;
+}
+
+#lang-select:focus-visible {
+  outline: 2px solid var(--primary-light);
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+
+/* Teks yang hanya untuk pembaca layar. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Arab: arahkan teks dan angka mengikuti dokumen. */
+html[dir="rtl"] body {
+  text-align: right;
+}
+
+html[dir="rtl"] .app-header,
+html[dir="rtl"] .header-user,
+html[dir="rtl"] .unit-card-head,
+html[dir="rtl"] .member-item-head {
+  flex-direction: row-reverse;
+}
+
+/* Layar sempit: judul dan pemilih bahasa harus muat sebaris tanpa terpotong. */
+@media (max-width: 480px) {
+  .app-header {
+    gap: 0.5rem;
+  }
+
+  .header-brand h1 {
+    font-size: 1.05rem;
+    line-height: 1.15;
+  }
+
+  .lang-switch {
+    height: 34px;
+    padding: 0 0.3rem 0 0.4rem;
+  }
+
+  #lang-select {
+    max-width: 7.5rem;
+    font-size: 0.75rem;
+  }
+
+  .badge {
+    padding: 0.2rem 0.5rem;
+    font-size: 0.72rem;
+  }
+}
+
 .btn-bell {
   position: relative;
   background: #fff;

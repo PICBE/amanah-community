@@ -2,12 +2,17 @@
  * Sprint 5 akan menambahkan IndexedDB + outbox sinkronisasi.
  * Naikkan VERSION setiap kali aset shell (app.js/app.css/index.html) berubah.
  */
-const VERSION = 'amanah-v8';
+const VERSION = 'amanah-v9';
 const SHELL = [
   '/',
   '/index.html',
   '/src/app.css',
   '/src/app.js',
+  '/src/i18n.js',
+  '/src/locales/id.js',
+  '/src/locales/en.js',
+  '/src/locales/ar.js',
+  '/src/locales/zh-Hans.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',

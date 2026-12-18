@@ -1,0 +1,110 @@
+# Amanah Community
+
+Platform PWA multi-komunitas dan multi-lembaga untuk pengelolaan masjid, mushola, TPQ, madrasah, dan pesantren: satu akun bisa menjadi pengurus di beberapa unit lembaga sekaligus, dengan peran dan izin terpisah per unit.
+
+## Identitas resmi
+
+| Item | Nilai |
+|---|---|
+| Nama proyek | Amanah Community |
+| Domain resmi | https://amanah-community.com/ |
+| Subdomain aplikasi | https://app.amanah-community.com/ — **direncanakan, belum diterapkan** |
+| Repositori | https://github.com/PICBE/amanah-community |
+| Status | Tahap awal (Sprint 1–5, fondasi). Belum ada deployment produksi. |
+| Lisensi | **Belum ditetapkan** — pilihan antara MIT dan AGPL-3.0 masih terbuka |
+
+> Catatan kejujuran status: per 2026-12-18 domain `amanah-community.com` belum menunjuk ke aplikasi ini dan subdomain aplikasi belum menyajikan apa pun. Jangan menganggap proyek ini sudah meng-host pengguna. Rincian pembuktian ada di `docs/deployment/domain-plan.md`.
+
+## Apa yang sudah tersedia
+
+Fitur berikut ada di kode dan tercakup oleh tes otomatis:
+
+- **Multi-unit lembaga.** Satu akun dapat terdaftar di beberapa unit; keanggotaan bersifat per unit, bukan global.
+- **RBAC per unit.** Peran `OWNER`, `KETUA`, `BENDAHARA`, `ANGGOTA` dengan cakupan unit, plus peran platform (`PLATFORM_AUDITOR`) untuk pengawasan lintas unit.
+- **Undangan anggota.** Undangan berbasis token, ditolak bila bukan untuk akun penerima, dan token mentah tidak pernah ditulis ke log.
+- **Pencabutan sesi menyeluruh.** Mencabut anggota menutup semua sesi aktif (`revokeAllSessions`), tanpa cache izin di server.
+- **Backup dan pemulihan per organisasi.** Isi backup tidak memuat hash password, token, atau kunci VAPID.
+- **Notifikasi platform dan Web Push.** Notifikasi lintas unit dengan pengaturan rentang usia penerima.
+- **Panel pemeliharaan platform.** Pengumuman pemeliharaan dengan auto-hide.
+- **Antarmuka empat bahasa.** Bahasa Indonesia, Inggris, Arab (tata letak RTL), dan Mandarin Sederhana (`zh-Hans`).
+- **PWA.** Service worker shell offline, manifest, dan ikon. API tidak pernah di-cache.
+
+## Apa yang tidak ada (jangan diklaim)
+
+Fitur keuangan/kas, inventaris, dan wakaf **belum ada**. Itu rencana, bukan fitur. Belum ada deployment produksi, belum ada pengguna aktif yang terverifikasi, dan belum ada lisensi open source yang dipasang.
+
+## Arsitektur
+
+- **Runtime**: Cloudflare Workers (`workers/index.js`), static assets dari `public/` lewat binding `ASSETS`.
+- **Basis data**: Cloudflare D1 (SQLite) dengan migrasi bernomor di `migrations/`.
+- **API**: same-origin, dipanggil dari `public/src/app.js` pada path `/api/*`.
+- **Autentikasi**: Bearer token sesi, disimpan sebagai hash SHA-256 di tabel `user_sessions`. Lihat `docs/security/sesi-dan-token.md`.
+- **Antarmuka**: HTML, CSS, dan JavaScript tanpa framework, dengan modul i18n sendiri di `public/src/i18n.js`.
+
+Struktur penting:
+
+```
+public/            aplikasi PWA (index.html, src/, sw.js, manifest)
+workers/index.js   router API + pemasangan header keamanan
+src/modules/       auth, orgs, members, rbac, backup, notifications, institutions
+src/core/          crypto, adaptor D1
+migrations/        skema D1 berurutan
+tests/unit/        tes unit (node --test)
+tests/integration/ tes integrasi worker dan layanan
+tests/e2e/         tes alur peramban (Puppeteer)
+docs/              arsitektur, ERD, dukungan bahasa, keamanan, deployment, OSS
+```
+
+## Menjalankan secara lokal
+
+Butuh Node.js 22.6 atau lebih baru.
+
+```bash
+npm install
+npm run dev        # http://127.0.0.1:8787 — static + API + SQLite lokal (.local/dev.sqlite)
+```
+
+Basis data lokal dibuat dan dimigrasikan otomatis oleh dev server.
+
+## Tes
+
+```bash
+npm test           # tes unit + integrasi: 103 tes, semuanya lulus per 2026-12-18
+```
+
+Tes E2E berjalan di atas dev server yang sedang hidup:
+
+```bash
+npm run dev &
+node tests/e2e/flujo-navegador.mjs http://127.0.0.1:8787
+node tests/e2e/panel-anggota.mjs http://127.0.0.1:8787
+node tests/e2e/panel-jenis-lembaga.mjs http://127.0.0.1:8787
+node tests/e2e/panel-pemeliharaan.mjs http://127.0.0.1:8787
+node tests/e2e/backup-restore.mjs http://127.0.0.1:8787
+```
+
+Tes E2E memerlukan Chromium; setel `CHROME` ke jalur binernya bila tidak ditemukan otomatis.
+
+## Deploy
+
+Konfigurasi ada di `wrangler.jsonc` (Worker `amanah-community`, D1 `amanah-community-d1`, assets dari `./public`).
+
+```bash
+npx wrangler d1 migrations apply amanah-community-d1 --remote
+npm run deploy
+```
+
+Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS, CSP, dan scope service worker ada di [`docs/deployment/domain-plan.md`](docs/deployment/domain-plan.md).
+
+## Dokumentasi
+
+- [`docs/identitas-proyek.md`](docs/identitas-proyek.md) — teks identitas resmi dalam empat bahasa
+- [`docs/dukungan-bahasa.md`](docs/dukungan-bahasa.md) — cara kerja i18n dan cara memverifikasinya
+- [`docs/deployment/domain-plan.md`](docs/deployment/domain-plan.md) — rencana domain tanpa deployment
+- [`docs/security/sesi-dan-token.md`](docs/security/sesi-dan-token.md) — mekanisme sesi yang benar-benar ada
+- [`docs/oss/claude-for-oss.md`](docs/oss/claude-for-oss.md) — bahan pendaftaran program, terverifikasi
+- [`docs/decisions/0001-arsitektur-dan-stack.md`](docs/decisions/0001-arsitektur-dan-stack.md) — ADR arsitektur
+
+## Lisensi
+
+Belum ada berkas `LICENSE` di repositori ini. Sampai pemilik memilih, proyek **tidak** dapat disebut berlisensi OSI. Ringkasan pilihan ada di bagian akhir `docs/oss/claude-for-oss.md`.

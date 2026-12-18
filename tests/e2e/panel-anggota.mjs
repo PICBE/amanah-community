@@ -17,6 +17,7 @@
  *  8. Tidak ada galat konsol.
  */
 import puppeteer from 'puppeteer-core';
+import { pakaiBahasaIndonesia } from './helper-bahasa.mjs';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 const CHROME = process.env.CHROME;
@@ -48,6 +49,7 @@ const browser = await puppeteer.launch({
 
 try {
   const page = await browser.newPage();
+  await pakaiBahasaIndonesia(page); // UI mengikuti bahasa peramban; kunci ke Indonesia
   await page.setViewport({ width: 390, height: 844 });
 
   const galatKonsol = [];
@@ -134,6 +136,7 @@ try {
   // sudah tersembunyi. Dengan konteks sendiri, akun 2 benar-benar tamu.
   const ctx2 = await browser.createBrowserContext();
   const page2 = await ctx2.newPage();
+  await pakaiBahasaIndonesia(page2);
   await page2.setViewport({ width: 390, height: 844 });
   page2.on('pageerror', (e) => galatKonsol.push('pageerror(2): ' + e.message));
   page2.on('dialog', async (d) => { await d.accept(); });
