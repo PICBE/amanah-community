@@ -1,0 +1,17 @@
+/*
+  Content Security Policy ketat (Blueprint §11).
+  Catatan: Cloudflare Workers Static Assets tidak membaca _headers;
+  header yang sama juga dipasang dari workers/index.js agar berlaku di produksi.
+*/
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: geolocation=(self), camera=(), microphone=(), payment=()
+
+/sw.js
+  Cache-Control: no-cache, must-revalidate
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
