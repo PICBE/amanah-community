@@ -6,6 +6,8 @@ Dokumen ini memperbaiki klaim pada laporan sebelumnya yang menyebut penyimpanan 
 
 **Penerbitan.** `src/modules/auth/authService.js` membuat token acak lewat `generateToken()` (`src/core/crypto.js`), menyimpan **hanya hash SHA-256**-nya di `user_sessions.token_hash`, dan mengembalikan token mentah ke klien sekali saja. Kolom lain: `user_id`, `device_name`, `user_agent`, `ip_address`, `expires_at`, `revoked_at`.
 
+**Masa berlaku.** `expires_at` dihitung dari `SESSION_TTL_DAYS` di env, bukan dari angka yang ditulis di dalam kode. `resolveSessionTtlDays(env)` menerima angka (`wrangler.jsonc`) maupun string (`scripts/dev-server.mjs`, `dev.vars`), membulatkan ke bawah, dan membatasi hasilnya: nilai kosong, nol, negatif, `NaN`, `Infinity`, atau bukan angka jatuh ke 30 hari, dan masa berlaku tidak pernah melebihi 365 hari. Batas 365 hari adalah keputusan proyek, bukan nilai bawaan Cloudflare. Sesi yang sudah terbit **tidak** berubah bila env diubah kemudian — TTL hanya berlaku untuk sesi baru.
+
 **Validasi.** `validateSession(token)` menghitung hash token, lalu mencari baris dengan `token_hash = ? AND revoked_at IS NULL AND expires_at > ?` yang digabung ke `users` dengan `is_active = 1`. Tidak ada cache izin di server: setiap permintaan terlindungi memvalidasi ulang ke basis data.
 
 **Pengiriman.** `workers/index.js` membaca header `Authorization: Bearer <token>`. Tidak ada cookie sesi.
@@ -17,7 +19,7 @@ Dokumen ini memperbaiki klaim pada laporan sebelumnya yang menyebut penyimpanan 
 ## Risiko yang tetap ada, dinyatakan dengan tepat
 
 1. **XSS membaca token.** Skrip apa pun yang berjalan pada origin aplikasi dapat membaca `localStorage.getItem('amanah_token')` dan mengirimnya ke luar. Mitigasi yang ada sekarang adalah CSP ketat (`default-src 'self'`, `script-src 'self'`, `object-src 'none'`) dari `workers/index.js`, tanpa `unsafe-inline` dan tanpa skrip pihak ketiga di dalam aplikasi. CSP mengurangi permukaan, bukan menghapus risikonya.
-2. **Token bertahan di perangkat.** Sampai logout atau kedaluwarsa (`SESSION_TTL_DAYS = 30`), token tetap ada meski tab ditutup.
+2. **Token bertahan di perangkat.** Sampai logout atau kedaluwarsa (`SESSION_TTL_DAYS`, bawaan 30 hari), token tetap ada meski tab ditutup.
 3. **Hash di server sudah benar.** Bocornya isi tabel `user_sessions` tidak langsung memberi token yang bisa dipakai, karena hanya hash yang tersimpan. Ini sudah tepat.
 
 ## Usulan terpisah (belum dikerjakan, sengaja)

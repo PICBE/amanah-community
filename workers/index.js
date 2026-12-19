@@ -3,6 +3,7 @@ import { OrgService } from '../src/modules/orgs/orgService.js';
 import { RbacService } from '../src/modules/rbac/rbacService.js';
 import { PlatformNotificationService, NOTIFY_PERMISSION, MAINTENANCE_PERMISSION } from '../src/modules/notifications/platformNotificationService.js';
 import { PlatformMaintenanceService } from '../src/modules/notifications/platformMaintenanceService.js';
+import { OrganizationNotificationService } from '../src/modules/notifications/organizationNotificationService.js';
 import { vapidPublicKeyFromEnv } from '../src/modules/notifications/webpush.js';
 import { INSTITUTION_TYPES } from '../src/modules/orgs/orgService.js';
 import { exportBackup, importBackup } from '../src/modules/backup/backupService.js';
@@ -86,7 +87,7 @@ export default {
 
 async function handleApiRequest(request, env, url, ctx) {
   const db = env.DB;
-  const authService = new AuthService(db);
+  const authService = new AuthService(db, { env });
   const orgService = new OrgService(db);
   const rbacService = new RbacService(db);
   // Dipakai juga oleh /api/auth/me, jadi harus dibuat sebelum rute mana pun di bawah.
@@ -97,6 +98,8 @@ async function handleApiRequest(request, env, url, ctx) {
     notifService,
     ctx
   });
+  // Siaran dari pengelola organisasi (izin `organization:notify`, cakupan per organisasi).
+  const orgNotifService = new OrganizationNotificationService(db, { env });
 
   // CORS & Security Headers
   const baseHeaders = {
@@ -113,18 +116,26 @@ async function handleApiRequest(request, env, url, ctx) {
 
   try {
     // 1. Auth: Register
+    //
+    // Body dibaca lewat `readJsonBody()`: body kosong, JSON rusak, atau
+    // Content-Type yang bukan JSON dijawab 400 dengan pesan umum. Sebelumnya
+    // `request.json()` melempar SyntaxError yang naik ke penangkap terakhir dan
+    // keluar sebagai 400 berisi pesan parser mentah — bukan 500, tetapi pesannya
+    // membocorkan detail internal dan tidak bisa dibaca pengguna.
     if (url.pathname === '/api/auth/register' && request.method === 'POST') {
-      const body = await request.json();
-      const user = await authService.register(body);
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+      const user = await authService.register(body.data);
       return jsonResponse({ success: true, data: user }, 201, baseHeaders);
     }
 
     // 2. Auth: Login
     if (url.pathname === '/api/auth/login' && request.method === 'POST') {
-      const body = await request.json();
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
       const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || null;
       const ua = request.headers.get('user-agent') || null;
-      const result = await authService.login({ ...body, ipAddress: ip, userAgent: ua });
+      const result = await authService.login({ ...body.data, ipAddress: ip, userAgent: ua });
       return jsonResponse({ success: true, data: result }, 200, baseHeaders);
     }
 
@@ -138,6 +149,37 @@ async function handleApiRequest(request, env, url, ctx) {
       if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
       await authService.logout(token);
       return jsonResponse({ success: true, message: 'Logged out' }, 200, baseHeaders);
+    }
+
+    // 3b. Auth: Ubah password (pengguna yang sudah login)
+    //
+    // Pemilik akun mengubah password-nya sendiri; tidak ada parameter `userId`
+    // di body, jadi endpoint ini tidak bisa dipakai mengubah password akun lain.
+    // Password lama/baru tidak pernah dicatat: audit hanya menyimpan peristiwa
+    // dan jumlah sesi yang dicabut.
+    if (url.pathname === '/api/auth/change-password' && request.method === 'POST') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+      const result = await authService.changePassword(session.user.id, {
+        currentPassword: body.data.currentPassword,
+        newPassword: body.data.newPassword,
+        confirmPassword: body.data.confirmPassword,
+        keepSessionId: session.sessionId
+      });
+
+      rbacService.recordAudit({
+        unitId: null,
+        organizationId: null,
+        actorUserId: session.user.id,
+        action: 'PASSWORD_CHANGE',
+        targetType: 'USER',
+        targetId: session.user.id,
+        diff: { revokedSessions: result.revokedSessions }
+      });
+
+      return jsonResponse({ success: true, data: result }, 200, baseHeaders);
     }
 
     // 4. Auth: Me
@@ -160,6 +202,74 @@ async function handleApiRequest(request, env, url, ctx) {
             canNotifyPlatform: canNotify,
             canMaintainPlatform: canMaintain,
             isPlatformStaff: Boolean(notifService.getStaff(session.user.id))
+          }
+        },
+        200,
+        baseHeaders
+      );
+    }
+
+    /* ==============================================================
+     * KONTEKS ORGANISASI & UNIT (pemilih konteks)
+     *
+     * Masalah yang dijawab: satu akun bisa menjadi anggota beberapa organisasi
+     * dan beberapa unit. Sebelumnya semua tempat yang butuh "organisasi saya"
+     * memakai `listUserUnits()[0]` — organisasi pertama menurut abjad — sehingga
+     * pengguna dengan dua organisasi selalu bekerja pada organisasi yang salah
+     * dan tidak punya cara memilih.
+     *
+     * Aturan yang berlaku pada semua endpoint di bawah:
+     *   - Hanya membership berstatus `ACTIVE` yang masuk daftar. Anggota yang
+     *     RESIGNED hilang dari daftar pada permintaan berikutnya karena daftar
+     *     ini dibaca ulang dari database, bukan dari cache klien.
+     *   - `organizationId`/`unitId` yang dikirim browser hanya *preferensi*.
+     *     `resolveContext()` membangun ulang konteks dari database; nilai yang
+     *     bukan milik pengguna menghasilkan konteks kosong (403), bukan diam-diam
+     *     diganti dengan organisasi lain.
+     *   - Tidak ada endpoint yang menerima `organization_id` dan memakainya
+     *     tanpa verifikasi ini, jadi organisasi/unit tenant lain tidak bisa
+     *     dibaca maupun ditulis.
+     * ============================================================== */
+
+    // Daftar organisasi + unit tempat pengguna menjadi anggota AKTIF.
+    if (url.pathname === '/api/user/organizations' && request.method === 'GET') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const organizations = await rbacService.listUserOrganizations(session.user.id);
+      return jsonResponse({ success: true, data: { organizations } }, 200, baseHeaders);
+    }
+
+    // Tetapkan konteks aktif: server memverifikasi lalu mengembalikan bentuk
+    // kanonisnya. Klien menyimpan hasilnya sebagai preferensi tampilan saja;
+    // setiap permintaan berikutnya tetap divalidasi ulang di sini.
+    if (url.pathname === '/api/user/current-context' && request.method === 'PUT') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+      const context = await rbacService.resolveContext(session.user.id, {
+        organizationId: body.data.organizationId ?? body.data.organization_id,
+        unitId: body.data.unitId ?? body.data.unit_id
+      });
+
+      if (!context.organizationId) {
+        return jsonResponse(
+          {
+            success: false,
+            error: 'Organisasi atau unit tidak ditemukan, atau keanggotaan Anda di sana sudah tidak aktif'
+          },
+          403,
+          baseHeaders
+        );
+      }
+
+      return jsonResponse(
+        {
+          success: true,
+          data: {
+            organization: context.organization,
+            unit: context.unit,
+            organizationId: context.organizationId,
+            unitId: context.unitId
           }
         },
         200,
@@ -255,8 +365,12 @@ async function handleApiRequest(request, env, url, ctx) {
       const unit = created.unit;
 
       // Catat audit di unit baru (tabel audit_logs sudah ada di seed 0001).
+      // `organizationId` di sini adalah organisasi yang sudah diverifikasi di
+      // atas (bukan nilai mentah dari body) dan dicatat di kolom
+      // `audit_logs.organization_id` supaya ikut tersaring saat backup.
       rbacService.recordAudit({
         unitId: unit.id,
+        organizationId: unit.organization_id || organizationId,
         actorUserId: session.user.id,
         action: 'UNIT_CREATE',
         targetType: 'UNIT',
@@ -305,6 +419,7 @@ async function handleApiRequest(request, env, url, ctx) {
 
       rbacService.recordAudit({
         unitId,
+        organizationId: unit.organization_id,
         actorUserId: session.user.id,
         action: 'UNIT_PROFILE_UPDATE',
         targetType: 'UNIT',
@@ -536,7 +651,10 @@ async function handleApiRequest(request, env, url, ctx) {
       }
 
       try {
-        const result = await removeMember({ db, unitId, membershipId, actorUserId: session.user.id, authService });
+        // `authService` sengaja TIDAK diteruskan: pencabutan keanggotaan tidak
+        // boleh mematikan sesi global pengguna. Akses ke unit ini berhenti
+        // karena pemeriksaan keanggotaan pada setiap request.
+        const result = await removeMember({ db, unitId, membershipId, actorUserId: session.user.id });
         return jsonResponse({ success: true, data: result }, 200, baseHeaders);
       } catch (e) {
         return jsonResponse({ success: false, error: e.message }, 400, baseHeaders);
@@ -640,6 +758,98 @@ async function handleApiRequest(request, env, url, ctx) {
       );
     }
 
+    /* ==============================================================
+     * SIARAN ORGANISASI (pengelola organisasi -> anggotanya sendiri)
+     *
+     * Kewenangan diperiksa dari izin `organization:notify` pada peran unit
+     * (migrasi 0009) DAN dari keanggotaan ACTIVE di organisasi tujuan.
+     * Tidak ada endpoint yang menerima organizationId tanpa pemeriksaan itu,
+     * sehingga pengelola organisasi A tidak bisa menyentuh organisasi B.
+     * ============================================================== */
+
+    // Daftar siaran organisasi yang berhak dibaca pengguna (lonceng aplikasi).
+    if (url.pathname === '/api/user/organization-notifications' && request.method === 'GET') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const unreadOnly = url.searchParams.get('unread_only') === 'true';
+      return jsonResponse(
+        {
+          success: true,
+          data: {
+            notifications: orgNotifService.listForUser(session.user.id, { unreadOnly }),
+            unreadCount: orgNotifService.unreadCount(session.user.id),
+            preferences: notifService.getPreferences(session.user.id)
+          }
+        },
+        200,
+        baseHeaders
+      );
+    }
+
+    // Tandai semua siaran organisasi sudah dibaca (didaftarkan sebelum /:id).
+    if (
+      url.pathname === '/api/user/organization-notifications/read-all' &&
+      request.method === 'POST'
+    ) {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      return jsonResponse(
+        { success: true, data: orgNotifService.markAllRead(session.user.id) },
+        200,
+        baseHeaders
+      );
+    }
+
+    const orgNotifReadMatch = url.pathname.match(
+      /^\/api\/user\/organization-notifications\/([^/]+)\/read$/
+    );
+    if (orgNotifReadMatch && request.method === 'POST') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      return jsonResponse(
+        { success: true, data: orgNotifService.markRead(session.user.id, orgNotifReadMatch[1]) },
+        200,
+        baseHeaders
+      );
+    }
+
+    // Riwayat siaran yang pernah dikirim satu organisasi (panel pengelola).
+    if (url.pathname === '/api/organization/notifications' && request.method === 'GET') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const organizationId = url.searchParams.get('organization_id') || url.searchParams.get('organizationId');
+      orgNotifService.assertCanSend(session.user.id, organizationId);
+      return jsonResponse(
+        {
+          success: true,
+          data: orgNotifService.listForOrganization(session.user.id, organizationId, {
+            limit: url.searchParams.get('limit') || 30
+          }),
+          recipientCount: orgNotifService.countRecipients(organizationId)
+        },
+        200,
+        baseHeaders
+      );
+    }
+
+    // Kirim pengumuman ke organisasi.
+    if (url.pathname === '/api/organization/notifications' && request.method === 'POST') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const body = await request.json().catch(() => ({}));
+      const result = await orgNotifService.create(session.user.id, body || {});
+      return jsonResponse(
+        { success: true, data: result.notification, delivery: result.delivery },
+        201,
+        baseHeaders
+      );
+    }
+
+    const orgNotifItemMatch = url.pathname.match(/^\/api\/organization\/notifications\/([^/]+)$/);
+    if (orgNotifItemMatch && request.method === 'DELETE') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      return jsonResponse(
+        { success: true, data: orgNotifService.deactivate(session.user.id, orgNotifItemMatch[1]) },
+        200,
+        baseHeaders
+      );
+    }
+
     // --- Sisi developer/pengelola platform ---
     // Semua endpoint /api/platform/* mensyaratkan staf platform yang sah.
     // Izin diperiksa per rute di bawah: `platform:notify` untuk mengirim pesan,
@@ -658,7 +868,15 @@ async function handleApiRequest(request, env, url, ctx) {
     }
 
     // Ringkasan untuk panel developer (dipanggil frontend sebelum menampilkan panel)
+    //
+    // Penjaga sesi ditulis ulang di sini dengan sengaja. Gerbang `/api/platform/*`
+    // di atas sudah menolak permintaan tanpa sesi, tetapi rute ini membaca
+    // `session.user.id` langsung: kalau urutan gerbang berubah atau rute ini
+    // dipindahkan ke atasnya, permintaan tanpa sesi akan menjadi TypeError 500
+    // alih-alih 401. Satu baris ini menjaga perilaku itu tidak bergantung pada
+    // posisi kode.
     if (url.pathname === '/api/platform/me' && request.method === 'GET') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
       const staff = notifService.getStaff(session.user.id);
       const permissions = notifService.permissionsOf(session.user.id);
       return jsonResponse(
@@ -774,18 +992,6 @@ async function handleApiRequest(request, env, url, ctx) {
     if (url.pathname === '/api/user/backup/export' && request.method === 'POST') {
       if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
 
-      // Periksa izin backup export
-      const hasExportPerm = await rbacService.hasPermission(
-        session.user.id, null, 'organization:backup:export'
-      );
-      if (!hasExportPerm) {
-        return jsonResponse(
-          { success: false, error: 'Anda tidak memiliki izin untuk mengekspor backup organisasi' },
-          403,
-          baseHeaders
-        );
-      }
-
       const body = await request.json().catch(() => ({}));
       const password = typeof body.password === 'string' ? body.password : '';
       if (!password || password.length < 4) {
@@ -796,19 +1002,42 @@ async function handleApiRequest(request, env, url, ctx) {
         );
       }
 
-      // Ambil organization_id dari session / user units
-      let organizationId = null;
-      let orgName = null;
-      try {
-        const userUnits = await rbacService.listUserUnits(session.user.id);
-        if (userUnits && userUnits.length > 0) {
-          organizationId = userUnits[0].organization_id || null;
-          orgName = userUnits[0].organization_name || null;
-        }
-      } catch {}
+      // Konteks organisasi/unit datang dari klien tetapi SELALU diverifikasi
+      // ulang lewat `resolveContext()`: nilai itu hanya preferensi, bukan izin.
+      // Dulu endpoint ini memakai `userUnits[0]` — organisasi pertama yang
+      // kebetulan terurut — sehingga pengguna dengan dua organisasi selalu
+      // mencadangkan organisasi yang salah tanpa bisa memilih.
+      const context = await rbacService.resolveContext(session.user.id, {
+        organizationId: body.organizationId ?? body.organization_id,
+        unitId: body.unitId ?? body.unit_id
+      });
+      if (!context.organizationId) {
+        return jsonResponse(
+          {
+            success: false,
+            error: 'Organisasi tidak ditemukan atau Anda tidak menjadi anggota aktif di dalamnya'
+          },
+          403,
+          baseHeaders
+        );
+      }
+
+      // Periksa izin backup export pada unit konteks yang sudah diverifikasi.
+      const hasExportPerm = await rbacService.hasPermission(
+        session.user.id,
+        context.unitId,
+        'organization:backup:export'
+      );
+      if (!hasExportPerm) {
+        return jsonResponse(
+          { success: false, error: 'Anda tidak memiliki izin untuk mengekspor backup organisasi' },
+          403,
+          baseHeaders
+        );
+      }
 
       try {
-        const backup = await exportBackup(db, password, organizationId);
+        const backup = await exportBackup(db, password, context.organizationId);
         return new Response(backup, {
           status: 200,
           headers: {
@@ -832,18 +1061,6 @@ async function handleApiRequest(request, env, url, ctx) {
     if (url.pathname === '/api/user/backup/import' && request.method === 'POST') {
       if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
 
-      // Periksa izin backup import
-      const hasImportPerm = await rbacService.hasPermission(
-        session.user.id, null, 'organization:backup:import'
-      );
-      if (!hasImportPerm) {
-        return jsonResponse(
-          { success: false, error: 'Anda tidak memiliki izin untuk memulihkan backup organisasi' },
-          403,
-          baseHeaders
-        );
-      }
-
       const body = await request.json().catch(() => ({}));
       const password = typeof body.password === 'string' ? body.password : '';
       const payload = typeof body.backup === 'string' ? body.backup : '';
@@ -854,16 +1071,37 @@ async function handleApiRequest(request, env, url, ctx) {
         return jsonResponse({ success: false, error: 'Isi file backup wajib diisi' }, 400, baseHeaders);
       }
 
-      // Ambil konteks organisasi pengguna (unit pertama milik user)
-      let contextOrgId = null;
-      let contextOrgName = null;
-      try {
-        const userUnits = await rbacService.listUserUnits(session.user.id);
-        if (userUnits && userUnits.length > 0) {
-          contextOrgId = userUnits[0].organization_id || null;
-          contextOrgName = userUnits[0].organization_name || null;
-        }
-      } catch {}
+      // Konteks diverifikasi ulang di server; `organizationId` dari body hanya
+      // preferensi. Impor menulis ke organisasi konteks, jadi memakai tebakan
+      // "unit pertama" bisa memulihkan data ke tenant yang salah.
+      const context = await rbacService.resolveContext(session.user.id, {
+        organizationId: body.organizationId ?? body.organization_id,
+        unitId: body.unitId ?? body.unit_id
+      });
+      if (!context.organizationId) {
+        return jsonResponse(
+          {
+            success: false,
+            error: 'Organisasi tidak ditemukan atau Anda tidak menjadi anggota aktif di dalamnya'
+          },
+          403,
+          baseHeaders
+        );
+      }
+
+      // Periksa izin backup import pada unit konteks yang sudah diverifikasi.
+      const hasImportPerm = await rbacService.hasPermission(
+        session.user.id,
+        context.unitId,
+        'organization:backup:import'
+      );
+      if (!hasImportPerm) {
+        return jsonResponse(
+          { success: false, error: 'Anda tidak memiliki izin untuk memulihkan backup organisasi' },
+          403,
+          baseHeaders
+        );
+      }
 
       // Validasi mode berdasarkan organisasi
       let mode = typeof body.mode === 'string' ? body.mode.trim() : 'empty';
@@ -874,8 +1112,8 @@ async function handleApiRequest(request, env, url, ctx) {
       try {
         const result = await importBackup(
           payload, password, db, session.sessionId, mode, {
-            organizationId: contextOrgId,
-            organizationName: contextOrgName
+            organizationId: context.organizationId,
+            organizationName: context.organization?.organization_name || null
           }
         );
         return jsonResponse({ success: true, data: result }, 200, baseHeaders);
@@ -895,6 +1133,52 @@ function jsonResponse(data, status = 200, headers = {}) {
     status,
     headers
   });
+}
+
+/**
+ * Baca body JSON secara aman untuk endpoint yang menerima masukan pengguna.
+ *
+ * Mengembalikan `{ ok: true, data }` bila body berisi objek JSON, atau
+ * `{ ok: false, error }` dengan pesan umum untuk semua bentuk masukan yang
+ * salah. Yang ditolak:
+ *   - body kosong;
+ *   - Content-Type bukan `application/json`;
+ *   - JSON rusak atau berhenti di tengah.
+ *
+ * Pesan sengaja sama untuk semua kasus agar tidak ada petunjuk tambahan bagi
+ * penyerang, dan tidak pernah memuat pesan parser, nama tabel, atau stack trace.
+ * Isi yang valid tetapi bukan objek (mis. `"halo"` atau `[1,2]`) juga ditolak:
+ * seluruh endpoint di Worker ini membaca properti bernama dari body.
+ */
+async function readJsonBody(request) {
+  const contentType = (request.headers.get('Content-Type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    return { ok: false, error: 'Format permintaan tidak valid: gunakan Content-Type application/json' };
+  }
+
+  let text;
+  try {
+    text = await request.text();
+  } catch {
+    return { ok: false, error: 'Format permintaan tidak valid' };
+  }
+
+  if (!text || text.trim() === '') {
+    return { ok: false, error: 'Body permintaan kosong' };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, error: 'Format permintaan tidak valid: body bukan JSON yang sah' };
+  }
+
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Format permintaan tidak valid: body harus berupa objek JSON' };
+  }
+
+  return { ok: true, data: parsed };
 }
 
 /**

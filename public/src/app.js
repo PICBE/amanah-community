@@ -19,8 +19,21 @@ const state = {
   history: [],
   unreadCount: 0,
   notifFilter: 'unread',
-  preferences: { platformNotifications: true, prayerReminders: true },
+  preferences: { platformNotifications: true, prayerReminders: true, organizationNotifications: true },
+  orgNotifications: [],
+  orgUnreadCount: 0,
+  orgAuthorized: [],
+  orgPanelOrgId: null,
+  // Cache pemeriksaan izin `organization:notify` + promise yang sedang jalan:
+  // satu permintaan saja per sesi.
+  orgPanelLoaded: false,
+  orgPanelLoadPromise: null,
   memberProfile: null,
+  // Konteks organisasi/unit yang dipilih pengguna. Ini PREFERENSI TAMPILAN:
+  // server selalu membangun ulang konteks dari database dan menolak (403)
+  // pilihan yang bukan milik pengguna, jadi menyimpan id di sini tidak
+  // memberi akses tambahan apa pun.
+  currentContext: { organizationId: null, unitId: null },
   canNotifyPlatform: false,
   canMaintainPlatform: false,
   isPlatformStaff: false,
@@ -55,6 +68,18 @@ const btnPushEnable = document.getElementById('btn-push-enable');
 const btnPushDisable = document.getElementById('btn-push-disable');
 const notifPushText = document.getElementById('notif-push-text');
 const prefPlatformNotif = document.getElementById('pref-platform-notif');
+const prefOrgNotif = document.getElementById('pref-org-notif');
+const orgNotifBlock = document.getElementById('org-notif-block');
+const orgNotifInbox = document.getElementById('org-notif-inbox');
+const orgNotifCount = document.getElementById('org-notif-count');
+const btnOrgNotifReadAll = document.getElementById('btn-org-notif-read-all');
+const orgNotifPanel = document.getElementById('org-notif-panel');
+const orgNotifForm = document.getElementById('org-notif-form');
+const onOrg = document.getElementById('on-org');
+const onUnit = document.getElementById('on-unit');
+const orgNotifRecipients = document.getElementById('org-notif-recipients');
+const orgNotifResult = document.getElementById('org-notif-result');
+const orgNotifHistory = document.getElementById('org-notif-history');
 const platformPanel = document.getElementById('platform-panel');
 const maintenancePanel = document.getElementById('maintenance-panel');
 const maintenanceWarnings = document.getElementById('maintenance-warnings');
@@ -97,6 +122,17 @@ const btnAcceptInvite = acceptInviteForm?.querySelector('button[type="submit"]')
 const inviteSubmitBtn = document.getElementById('invite-form')?.querySelector('button[type="submit"]');
 const btnMembersTitle = document.getElementById('members-title');
 const langSelect = document.getElementById('lang-select');
+const changePasswordForm = document.getElementById('change-password-form');
+const contextBar = document.getElementById('context-bar');
+const ctxOrg = document.getElementById('ctx-org');
+const ctxUnit = document.getElementById('ctx-unit');
+const ctxUnitField = document.getElementById('ctx-unit-field');
+const ctxStatus = document.getElementById('context-status');
+const cpCurrent = document.getElementById('cp-current');
+const cpNew = document.getElementById('cp-new');
+const cpConfirm = document.getElementById('cp-confirm');
+const btnChangePassword = document.getElementById('btn-change-password');
+const changePasswordStatus = document.getElementById('change-password-status');
 
 async function apiRequest(endpoint, method = 'GET', body = null) {
   const headers = { 'Content-Type': 'application/json' };
@@ -112,7 +148,9 @@ async function apiRequest(endpoint, method = 'GET', body = null) {
 
   const json = await res.json();
   if (!res.ok || !json.success) {
-    throw new Error(json.error || t('err.generic'));
+    const err = new Error(json.error || t('err.generic'));
+    err.status = res.status;
+    throw err;
   }
   return json.data;
 }
@@ -176,7 +214,10 @@ function wireLanguage() {
       langSelect.value = I18n.getLanguage();
       // Dilukis ulang karena daftar (unit, notifikasi, anggota) dibuat di JS.
       renderView();
-      if (state.user) refreshNotifications().catch(() => {});
+      if (state.user) {
+        refreshNotifications().catch(() => {});
+        refreshOrganizationNotifications().catch(() => {});
+      }
     });
   }
 }
@@ -184,6 +225,9 @@ function wireLanguage() {
 async function init() {
   wireLanguage();
   wireMembersPanel();
+  // Bar organisasi/unit hanya bisa dipakai kalau event-nya terpasang sekali
+  // di awal; tanpa ini memilih unit di layar tidak mengubah apa pun.
+  wireContextBar();
   if (state.token) {
     try {
       await loadProfile();
@@ -204,6 +248,17 @@ async function init() {
   }
 }
 
+/**
+ * Panel pengelola organisasi hanya terlihat bila ada sesi DAN server sudah
+ * mengonfirmasi izin `organization:notify`. Satu-satunya tempat yang
+ * memutuskan tampil/tidaknya, supaya tidak tertinggal di layar login.
+ */
+function renderOrganizationPanel() {
+  if (!orgNotifPanel) return;
+  const boleh = Boolean(state.user) && state.orgAuthorized.length > 0;
+  orgNotifPanel.classList.toggle('hidden', !boleh);
+}
+
 function isNetworkError(err) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
   return err instanceof TypeError || /fetch|network|failed to load/i.test(err?.message || '');
@@ -213,6 +268,238 @@ function showOfflineNotice(active) {
   const el = document.getElementById('offline-notice');
   if (!el) return;
   el.classList.toggle('hidden', !active);
+}
+
+/* ==============================================================
+ * PEMILIH KONTEKS (organisasi + unit aktif)
+ *
+ * Satu akun bisa menjadi anggota beberapa organisasi dan unit. Tanpa pemilih,
+ * setiap layar memakai `units[0]` — unit pertama menurut abjad — sehingga
+ * pengguna dengan dua unit selalu mengelola yang salah tanpa cara memperbaikinya.
+ *
+ * Pembagian tugas:
+ *   - Klien hanya mengirim PREFERENSI (`organizationId`/`unitId`).
+ *   - Server (`resolveContext`) memvalidasi terhadap keanggotaan AKTIF dan
+ *     menolak dengan 403 bila id itu bukan milik pengguna. Jadi menyimpan id
+ *     di localStorage tidak menambah wewenang apa pun.
+ *   - Bila pilihan tersimpan sudah tidak sah (anggota keluar dari unit,
+ *     unit dihapus), permintaan berikutnya dijawab 403; layar memuat ulang
+ *     daftar dari `/user/organizations` dan jatuh ke pilihan pertama yang sah.
+ * ============================================================== */
+
+const CONTEXT_STORAGE_KEY = 'amanah_context';
+
+/** Baca preferensi konteks dari localStorage; selalu berbentuk objek. */
+function readStoredContext() {
+  try {
+    const raw = localStorage.getItem(CONTEXT_STORAGE_KEY);
+    if (!raw) return { organizationId: null, unitId: null };
+    const parsed = JSON.parse(raw);
+    return {
+      organizationId: typeof parsed?.organizationId === 'string' ? parsed.organizationId : null,
+      unitId: typeof parsed?.unitId === 'string' ? parsed.unitId : null
+    };
+  } catch (err) {
+    // Mode privat / JSON rusak: jalankan tanpa preferensi, bukan gagal total.
+    return { organizationId: null, unitId: null };
+  }
+}
+
+function saveStoredContext(context) {
+  try {
+    localStorage.setItem(CONTEXT_STORAGE_KEY, JSON.stringify(context));
+  } catch (err) {
+    /* penyimpanan penuh atau diblokir — pilihan tetap berlaku di sesi ini */
+  }
+}
+
+function setContextStatus(message, kind) {
+  if (!ctxStatus) return;
+  if (!message) {
+    ctxStatus.textContent = '';
+    ctxStatus.className = 'panel-status hidden';
+    return;
+  }
+  ctxStatus.textContent = message;
+  ctxStatus.className = `panel-status ${kind || 'success'}`;
+}
+
+/**
+ * Bangun daftar organisasi+unit yang boleh dipilih, dari data yang sudah
+ * dimuat (`state.units`). Tidak ada permintaan tambahan ke server: `/auth/me`
+ * sudah mengembalikan unit dengan `organization_id`/`organization_name`.
+ * Hanya membership ACTIVE yang dipakai, sama seperti aturan server.
+ */
+function buildContextCatalog() {
+  const units = (state.units || []).filter((u) => {
+    const status = String(u.membership_status || u.membershipStatus || 'ACTIVE').toUpperCase();
+    return status === 'ACTIVE';
+  });
+  const byOrg = new Map();
+  for (const u of units) {
+    const orgId = u.organization_id || u.organizationId;
+    if (!orgId) continue;
+    if (!byOrg.has(orgId)) {
+      byOrg.set(orgId, {
+        id: orgId,
+        name: u.organization_name || u.organizationName || orgId,
+        units: []
+      });
+    }
+    // `/auth/me` dan `/units` mengirim kolom `unit_id`/`unit_name`; nama
+    // cadangan dipakai supaya label tidak pernah kosong di layar.
+    byOrg.get(orgId).units.push({
+      id: u.unit_id || u.id,
+      name: u.unit_name || u.name || u.unit_code || u.code || u.unit_id || u.id
+    });
+  }
+  return Array.from(byOrg.values());
+}
+
+/**
+ * Pilih konteks awal yang sah: pakai preferensi tersimpan bila masih ada di
+ * katalog, kalau tidak jatuh ke organisasi/unit pertama. Mengembalikan juga
+ * `repair` = true bila preferensi tersimpan ternyata sudah tidak berlaku.
+ */
+function pickInitialContext(catalog, stored) {
+  if (!catalog.length) {
+    return { organizationId: null, unitId: null, repair: false };
+  }
+  const org = catalog.find((o) => o.id === stored.organizationId) || catalog[0];
+  const unit =
+    org.units.find((u) => u.id === stored.unitId) ||
+    org.units[0] ||
+    null;
+  const repair =
+    Boolean(stored.organizationId) &&
+    (stored.organizationId !== org.id || (stored.unitId && stored.unitId !== (unit && unit.id)));
+  return { organizationId: org.id, unitId: unit ? unit.id : null, repair };
+}
+
+/** Satu-satunya tempat yang menulis state.currentContext. */
+function applyContext(context, { persist = true } = {}) {
+  state.currentContext = {
+    organizationId: context.organizationId || null,
+    unitId: context.unitId || null
+  };
+  if (persist) saveStoredContext(state.currentContext);
+}
+
+/**
+ * Tampilkan bar pemilih. Kontrol disembunyikan bila tidak ada yang bisa
+ * dipilih; akun satu organisasi + satu unit cukup melihat unit itu di daftar
+ * unit dan tidak perlu kontrol tambahan yang membingungkan.
+ */
+function renderContextBar() {
+  if (!contextBar) return;
+  const catalog = buildContextCatalog();
+  const show = Boolean(state.user) && catalog.length > 0;
+  contextBar.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  const active = state.currentContext;
+  const org = catalog.find((o) => o.id === active.organizationId) || catalog[0];
+  const single = catalog.length === 1 && org.units.length <= 1;
+
+  if (ctxOrg) {
+    ctxOrg.innerHTML = catalog
+      .map((o) => `<option value="${escapeAttr(o.id)}">${escapeHtml(o.name)}</option>`)
+      .join('');
+    ctxOrg.value = org.id;
+    // Satu organisasi: pemilihnya tidak berguna, tapi tetap dirender read-only
+    // supaya nama organisasi aktif terbaca jelas.
+    ctxOrg.disabled = catalog.length < 2;
+  }
+
+  if (ctxUnit && ctxUnitField) {
+    const units = org.units;
+    if (!units.length) {
+      ctxUnit.innerHTML = '';
+      ctxUnitField.classList.add('hidden');
+    } else {
+      ctxUnitField.classList.remove('hidden');
+      ctxUnit.innerHTML = units
+        .map((u) => `<option value="${escapeAttr(u.id)}">${escapeHtml(u.name)}</option>`)
+        .join('');
+      const chosen = units.find((u) => u.id === active.unitId) || units[0];
+      ctxUnit.value = chosen.id;
+      ctxUnit.disabled = units.length < 2;
+    }
+  }
+
+  // Status hanya mengisi sesuatu bila benar-benar ada perubahan yang perlu
+  // dijelaskan; bar tanpa status tetap rapi.
+  if (single) setContextStatus('');
+}
+
+function wireContextBar() {
+  if (ctxOrg) {
+    ctxOrg.addEventListener('change', () => switchContext({ organizationId: ctxOrg.value, unitId: null }));
+  }
+  if (ctxUnit) {
+    ctxUnit.addEventListener('change', () => {
+      switchContext({ organizationId: state.currentContext.organizationId, unitId: ctxUnit.value });
+    });
+  }
+}
+
+/**
+ * Ganti konteks aktif. Server memverifikasi lebih dulu; bila ditolak, pilihan
+ * di layar dikembalikan ke konteks yang masih sah supaya status tidak berbohong.
+ */
+async function switchContext({ organizationId, unitId }) {
+  const previous = { ...state.currentContext };
+  try {
+    const data = await apiRequest('/user/current-context', 'PUT', {
+      organizationId: organizationId || null,
+      unitId: unitId || null
+    });
+    const next = {
+      organizationId: data?.organizationId || organizationId || null,
+      unitId: data?.unitId || unitId || null
+    };
+    applyContext(next);
+    renderContextBar();
+    setContextStatus(t('ctx.switched'), 'success');
+    // Data yang bergantung pada konteks dimuat ulang agar layar tidak
+    // menampilkan isi unit lama setelah unit berganti.
+    await refreshContextScopedData();
+  } catch (err) {
+    applyContext(previous);
+    renderContextBar();
+    setContextStatus(t('ctx.rejected'), 'error');
+  }
+}
+
+/** Muat ulang bagian layar yang isinya mengikuti konteks aktif. */
+async function refreshContextScopedData() {
+  try {
+    state.units = await apiRequest('/units');
+  } catch (err) {
+    console.warn('Gagal memuat ulang unit setelah konteks berganti', err);
+  }
+  // Panel organisasi memegang konteksnya sendiri; muat ulang supaya siaran
+  // yang dikirim setelah ini masuk ke organisasi yang sedang dipilih.
+  state.orgPanelLoaded = false;
+  state.orgPanelLoadPromise = null;
+  renderView();
+  await refreshNotifications(true);
+  await refreshOrganizationNotifications();
+  await loadOrganizationPanel();
+}
+
+/**
+ * Parameter konteks untuk endpoint yang butuh `organization_id`/`unit_id`.
+ * Hanya menambahkan yang ada, jadi endpoint tanpa dukungan konteks tidak
+ * menerima parameter asing.
+ */
+function contextQuery() {
+  const params = new URLSearchParams();
+  const { organizationId, unitId } = state.currentContext || {};
+  if (organizationId) params.set('organization_id', organizationId);
+  if (unitId) params.set('unit_id', unitId);
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
 }
 
 async function loadProfile() {
@@ -237,8 +524,20 @@ async function loadProfile() {
     state.organizations = [];
   }
 
+  // Konteks aktif harus ditetapkan SEBELUM renderView(): beberapa bagian layar
+  // memakai contextQuery(), dan preferensi tersimpan yang sudah tidak sah
+  // (mis. anggota keluar dari unit) diperbaiki di sini, bukan dibiarkan
+  // menghasilkan 403 pada tiap permintaan berikutnya.
+  const catalog = buildContextCatalog();
+  const picked = pickInitialContext(catalog, readStoredContext());
+  applyContext(picked, { persist: picked.repair || !readStoredContext().organizationId });
+
   renderView();
   await refreshNotifications(true);
+  // Pengumuman organisasi dimuat terpisah: kalau API-nya belum ada,
+  // bagian notifikasi platform tetap berjalan seperti biasa.
+  await refreshOrganizationNotifications();
+  await loadOrganizationPanel();
 }
 
 function renderBirthDate() {
@@ -274,6 +573,12 @@ function renderView() {
     userInfo.textContent = state.user.email || state.user.phone || '';
     btnBell.classList.remove('hidden');
     renderBell();
+    // Panel pengelola organisasi ikut hidup/mati bersama dashboard: satu
+    // tempat yang memutuskan, supaya tidak tertinggal setelah keluar akun.
+    renderOrganizationPanel();
+
+    // Bar pemilih konteks mengikuti daftar unit yang baru dimuat.
+    renderContextBar();
 
     // Render daftar unit
     if (state.units.length === 0) {
@@ -331,6 +636,12 @@ function logout() {
   state.units = [];
   state.notifications = [];
   state.unreadCount = 0;
+  state.orgNotifications = [];
+  state.orgUnreadCount = 0;
+  state.orgAuthorized = [];
+  state.orgPanelOrgId = null;
+  state.orgPanelLoaded = false;
+  state.orgPanelLoadPromise = null;
   state.isNotifier = false;
   localStorage.removeItem('amanah_token');
   renderView();
@@ -409,10 +720,250 @@ btnLogout.addEventListener('click', logout);
  * ================================================================== */
 
 function renderBell() {
-  const count = state.unreadCount;
+  const count = state.unreadCount + state.orgUnreadCount;
   bellCount.textContent = count > 99 ? '99+' : String(count);
   bellCount.classList.toggle('hidden', count === 0);
   btnBell.setAttribute('aria-label', t('notif.bellAria', { count }));
+}
+
+/* ================================================================
+ * SIARAN ORGANISASI (lonceng + panel pengelola)
+ *
+ * Server sudah menyaring: daftar ini hanya berisi pengumuman dari
+ * organisasi tempat pengguna menjadi anggota aktif. Tidak ada penyaringan
+ * tenant di sisi peramban — kalau ada, itu bisa dilewati dengan mengubah
+ * state. Semua yang tampil di sini sudah lolos otorisasi di server.
+ * ================================================================ */
+
+async function refreshOrganizationNotifications() {
+  if (!state.token) return;
+  try {
+    const data = await apiRequest('/user/organization-notifications');
+    state.orgNotifications = data.notifications || [];
+    state.orgUnreadCount = data.unreadCount || 0;
+    if (data.preferences) {
+      state.preferences = { ...state.preferences, ...data.preferences };
+      if (prefOrgNotif) prefOrgNotif.checked = data.preferences.organizationNotifications !== false;
+    }
+    renderOrgInbox();
+    renderBell();
+  } catch (err) {
+    if (isNetworkError(err)) {
+      showOfflineNotice(true);
+      return;
+    }
+    // Endpoint boleh belum ada di API lama: jangan ganggu layar.
+    console.warn('Gagal memuat pengumuman organisasi', err);
+  }
+}
+
+function renderOrgInbox() {
+  if (!orgNotifBlock || !orgNotifInbox) return;
+
+  const items = state.orgNotifications.filter(n => !n.is_read);
+  const total = state.orgNotifications.length;
+  if (total === 0) {
+    orgNotifBlock.classList.add('hidden');
+    return;
+  }
+  orgNotifBlock.classList.remove('hidden');
+
+  orgNotifCount.textContent = String(items.length);
+  orgNotifCount.classList.toggle('hidden', items.length === 0);
+  btnOrgNotifReadAll.classList.toggle('hidden', items.length === 0);
+
+  if (items.length === 0) {
+    orgNotifInbox.innerHTML = `<p class="text-muted notif-empty">${escapeHtml(t('orgNotif.emptyUnread'))}</p>`;
+    return;
+  }
+
+  orgNotifInbox.innerHTML = items.map(n => `
+    <li class="notif-item org-notif-item" data-id="${escapeHtml(n.id)}">
+      <div class="notif-item-head">
+        <strong class="notif-item-title">${escapeHtml(n.title)}</strong>
+        ${n.unit_name
+          ? `<span class="notif-region-tag">${escapeHtml(n.unit_name)}</span>`
+          : (n.organization_name ? `<span class="notif-region-tag">${escapeHtml(n.organization_name)}</span>` : '')}
+      </div>
+      <p class="notif-item-body">${escapeHtml(n.body)}</p>
+      ${n.image_url ? `<img class="notif-item-image" src="${escapeAttr(n.image_url)}" alt="" loading="lazy">` : ''}
+      <div class="notif-item-foot">
+        <span class="text-muted small">${escapeHtml(formatDate(n.created_at))}</span>
+        <span class="notif-item-actions">
+          ${n.url ? `<a class="btn btn-ghost btn-sm notif-link" href="${escapeAttr(n.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('notif.open'))}</a>` : ''}
+          <button class="btn btn-ghost btn-sm org-notif-read-btn" data-id="${escapeHtml(n.id)}">${escapeHtml(t('notif.markRead'))}</button>
+        </span>
+      </div>
+    </li>
+  `).join('');
+}
+
+async function markOrgNotificationRead(id) {
+  try {
+    await apiRequest(`/user/organization-notifications/${encodeURIComponent(id)}/read`, 'POST');
+  } catch (err) {
+    console.warn('Gagal menandai pengumuman', err);
+  }
+  await refreshOrganizationNotifications();
+}
+
+/**
+ * Panel pengirim hanya muncul untuk peran yang benar-benar ber-izin
+ * `organization:notify`. Kewenangannya ditanyakan ke server lewat riwayat
+ * organisasi pertama; akun tanpa izin menerima 403 dan panel tetap tertutup.
+ */
+async function loadOrganizationPanel() {
+  if (!orgNotifPanel) return;
+  if (state.orgPanelLoaded) {
+    renderOrganizationPanel();
+    return;
+  }
+  // Satu pemeriksaan saja per sesi: renderView() bisa memanggil ini lebih
+  // dari sekali, dan tidak ada gunanya menembak server berulang-ulang.
+  if (state.orgPanelLoadPromise) return state.orgPanelLoadPromise;
+  state.orgPanelLoadPromise = (async () => {
+    const kandidat = state.organizations || [];
+    if (!kandidat.length) {
+      state.orgAuthorized = [];
+      state.orgPanelLoaded = true;
+      renderOrganizationPanel();
+      return;
+    }
+    for (const org of kandidat) {
+      try {
+        const data = await apiRequest(
+          `/organization/notifications?organization_id=${encodeURIComponent(org.id)}&limit=20`
+        );
+        state.orgAuthorized = [{
+          id: org.id,
+          name: org.name || org.organization_name || org.id,
+          units: (state.units || []).filter(u => (u.organization_id || u.organizationId) === org.id)
+        }];
+        state.orgPanelOrgId = org.id;
+        state.orgPanelLoaded = true;
+        renderOrganizationPanel();
+        renderOrgPanelSelectors();
+        renderOrgHistory(data || []);
+        return;
+      } catch (err) {
+        // 403 = bukan pengelola organisasi ini; lanjut memeriksa organisasi lain.
+        if (err && err.status === 403) continue;
+        if (err && err.status === 401) break;
+        // Galat lain (jaringan/500) tidak boleh membuat panel salah tampil,
+        // tetapi juga tidak boleh tersimpan di cache: coba lagi pada muat berikutnya.
+        console.warn('Gagal memeriksa wewenang siaran organisasi', err);
+        state.orgPanelLoaded = false;
+        state.orgPanelLoadPromise = null;
+        renderOrganizationPanel();
+        return;
+      }
+    }
+    state.orgPanelLoaded = true;
+    renderOrganizationPanel();
+  })();
+  return state.orgPanelLoadPromise;
+}
+
+function renderOrgPanelSelectors() {
+  const orgs = state.orgAuthorized;
+  if (!orgs.length) return;
+  onOrg.innerHTML = orgs
+    .map(o => `<option value="${escapeAttr(o.id)}">${escapeHtml(o.name)}</option>`)
+    .join('');
+  onOrg.value = state.orgPanelOrgId || orgs[0].id;
+  renderOrgUnitOptions();
+}
+
+function renderOrgUnitOptions() {
+  const org = state.orgAuthorized.find(o => o.id === onOrg.value) || state.orgAuthorized[0];
+  const units = (org && org.units) || [];
+  onUnit.innerHTML = [`<option value="">${escapeHtml(t('orgNotif.unitAll'))}</option>`]
+    .concat(units.map(u => `<option value="${escapeAttr(u.id)}">${escapeHtml(u.name || u.code || u.id)}</option>`))
+    .join('');
+  if (orgNotifRecipients && org) {
+    orgNotifRecipients.textContent = t('orgNotif.reach', { org: org.name });
+  }
+}
+
+function renderOrgHistory(list) {
+  if (!orgNotifHistory) return;
+  const rows = Array.isArray(list) ? list : [];
+  if (rows.length === 0) {
+    orgNotifHistory.innerHTML = `<p class="text-muted small">${escapeHtml(t('orgNotif.historyEmpty'))}</p>`;
+    return;
+  }
+  orgNotifHistory.innerHTML = rows.map(n => `
+    <div class="platform-item${n.status !== 'AKTIF' ? ' is-off' : ''}">
+      <div class="notif-item-head">
+        <strong>${escapeHtml(n.title)}</strong>
+        <span class="notif-region-tag">${escapeHtml(String(n.recipient_count ?? 0))} ${escapeHtml(t('orgNotif.recipientsShort'))}</span>
+      </div>
+      <p class="text-muted small">${escapeHtml(formatDate(n.created_at))}
+        ${n.push_sent ? ` &bull; ${escapeHtml(t('orgNotif.pushSent', { count: n.push_sent }))}` : ''}
+        ${n.status !== 'AKTIF' ? ` &bull; ${escapeHtml(t('orgNotif.inactive'))}` : ''}
+      </p>
+      ${n.status === 'AKTIF'
+        ? `<button class="btn btn-ghost btn-sm org-notif-stop" data-id="${escapeHtml(n.id)}">${escapeHtml(t('orgNotif.stop'))}</button>`
+        : ''}
+    </div>
+  `).join('');
+}
+
+async function submitOrgNotification(event) {
+  event.preventDefault();
+  const orgId = onOrg.value;
+  if (!orgId) return;
+  const payload = {
+    organizationId: orgId,
+    unitId: onUnit.value || null,
+    title: document.getElementById('on-title').value.trim(),
+    body: document.getElementById('on-body').value.trim(),
+    url: document.getElementById('on-url').value.trim() || null,
+    expiresAt: document.getElementById('on-expires').value
+      ? new Date(document.getElementById('on-expires').value).toISOString()
+      : null
+  };
+
+  const submitBtn = orgNotifForm.querySelector('button[type="submit"]');
+  submitBtn.disabled = true;
+  orgNotifResult.classList.add('hidden');
+  try {
+    const data = await apiRequest('/organization/notifications', 'POST', payload);
+    const delivery = data.delivery || {};
+    orgNotifResult.textContent = t('orgNotif.sent', {
+      count: data.notification ? data.notification.recipient_count : 0,
+      push: delivery.sent ?? 0
+    }) + (delivery.warning ? ` ${delivery.warning}` : '');
+    orgNotifResult.classList.remove('hidden');
+    orgNotifResult.classList.add('is-ok');
+    orgNotifForm.reset();
+    renderOrgUnitOptions();
+    const history = await apiRequest(
+      `/organization/notifications?organization_id=${encodeURIComponent(orgId)}&limit=20`
+    );
+    renderOrgHistory(history);
+    await refreshOrganizationNotifications();
+  } catch (err) {
+    orgNotifResult.textContent = err.message || t('err.generic');
+    orgNotifResult.classList.remove('hidden');
+    orgNotifResult.classList.remove('is-ok');
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+async function stopOrgNotification(id) {
+  const orgId = onOrg.value || state.orgPanelOrgId;
+  try {
+    await apiRequest(`/organization/notifications/${encodeURIComponent(id)}`, 'DELETE');
+    const history = await apiRequest(
+      `/organization/notifications?organization_id=${encodeURIComponent(orgId)}&limit=20`
+    );
+    renderOrgHistory(history);
+    await refreshOrganizationNotifications();
+  } catch (err) {
+    console.warn('Gagal menghentikan pengumuman', err);
+  }
 }
 
 /**
@@ -1040,6 +1591,59 @@ prefPlatformNotif.addEventListener('change', async () => {
   }
 });
 
+// Preferensi pengumuman organisasi. Hanya mengirim kunci ini; preferensi
+// platform dibiarkan apa adanya karena server mempertahankan nilai lama.
+if (prefOrgNotif) {
+  prefOrgNotif.addEventListener('change', async () => {
+    try {
+      const data = await apiRequest('/user/notification-preferences', 'PUT', {
+        organizationNotifications: prefOrgNotif.checked
+      });
+      state.preferences = { ...state.preferences, ...data };
+      await refreshOrganizationNotifications();
+      alert(prefOrgNotif.checked ? t('orgNotif.prefOn') : t('orgNotif.prefOff'));
+    } catch (err) {
+      prefOrgNotif.checked = !prefOrgNotif.checked;
+      alert(err.message);
+    }
+  });
+}
+
+// Lonceng: tandai satu pengumuman organisasi dibaca (delegasi event).
+if (orgNotifInbox) {
+  orgNotifInbox.addEventListener('click', (event) => {
+    const btn = event.target.closest('.org-notif-read-btn');
+    if (!btn) return;
+    markOrgNotificationRead(btn.dataset.id);
+  });
+}
+if (btnOrgNotifReadAll) {
+  btnOrgNotifReadAll.addEventListener('click', async () => {
+    try {
+      await apiRequest('/user/organization-notifications/read-all', 'POST');
+      await refreshOrganizationNotifications();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+}
+
+// Panel pengelola organisasi.
+if (orgNotifForm) orgNotifForm.addEventListener('submit', submitOrgNotification);
+if (onOrg) onOrg.addEventListener('change', () => {
+  state.orgPanelOrgId = onOrg.value;
+  renderOrgUnitOptions();
+  apiRequest(`/organization/notifications?organization_id=${encodeURIComponent(onOrg.value)}&limit=20`)
+    .then(renderOrgHistory)
+    .catch(() => renderOrgHistory([]));
+});
+if (orgNotifHistory) {
+  orgNotifHistory.addEventListener('click', (event) => {
+    const btn = event.target.closest('.org-notif-stop');
+    if (btn) stopOrgNotification(btn.dataset.id);
+  });
+}
+
 platformForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const title = document.getElementById('pn-title').value.trim();
@@ -1118,19 +1722,26 @@ if (btnTestPush) {
 }
 
 // Pesan dari service worker saat notifikasi push diklik / diterima.
+// Jenis push menentukan lonceng mana yang disegarkan: pengumuman organisasi
+// tidak boleh memicu permintaan /user/notifications dan sebaliknya.
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (event) => {
-    if (event.data?.type === 'notification-received' || event.data?.type === 'push') {
-      refreshNotifications();
+    const data = event.data || {};
+    if (data.type !== 'notification-received' && data.type !== 'push') return;
+    if (data.notificationType === 'organization') {
+      refreshOrganizationNotifications();
+      return;
     }
+    refreshNotifications();
   });
 }
 
-// Segarkan jumlah belum dibaca saat aplikasi kembali aktif.
+// Segarkan jumlah belum dibaca saat aplikasi kembali aktif. Kedua lonceng
+// (platform dan organisasi) dimuat, karena keduanya berbagi satu angka di kepala.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.token) {
-    refreshNotifications();
-  }
+  if (document.visibilityState !== 'visible' || !state.token) return;
+  refreshNotifications();
+  refreshOrganizationNotifications();
 });
 
 /* ------------------------------------------------- Panel Anggota Unit */
@@ -1591,5 +2202,56 @@ btnSaveBirthDate.addEventListener('click', async () => {
     alert(err.message);
   }
 });
+
+/**
+ * Tampilkan hasil ubah kata sandi di dalam panel, bukan lewat alert, supaya
+ * pesan tidak hilang dan pembaca layar tetap mendapat kabar (aria-live).
+ */
+function renderChangePasswordStatus(kind, text) {
+  if (!changePasswordStatus) return;
+  changePasswordStatus.className = `panel-status ${kind}`;
+  changePasswordStatus.textContent = text;
+  changePasswordStatus.classList.remove('hidden');
+}
+
+function clearChangePasswordStatus() {
+  if (!changePasswordStatus) return;
+  changePasswordStatus.className = 'panel-status hidden';
+  changePasswordStatus.textContent = '';
+}
+
+if (changePasswordForm) {
+  changePasswordForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    clearChangePasswordStatus();
+
+    // Perbandingan ini juga dilakukan server; di sini hanya untuk menolak lebih
+    // awal tanpa menembak jaringan.
+    if (cpNew.value !== cpConfirm.value) {
+      renderChangePasswordStatus('error', t('msg.passwordMismatch'));
+      cpConfirm.focus();
+      return;
+    }
+
+    btnChangePassword.disabled = true;
+    try {
+      const result = await apiRequest('/auth/change-password', 'POST', {
+        currentPassword: cpCurrent.value,
+        newPassword: cpNew.value,
+        confirmPassword: cpConfirm.value
+      });
+      changePasswordForm.reset();
+      const revoked = Number(result?.revokedSessions) || 0;
+      renderChangePasswordStatus(
+        'success',
+        revoked > 0 ? t('msg.passwordChangedRevoked', { count: revoked }) : t('msg.passwordChanged')
+      );
+    } catch (err) {
+      renderChangePasswordStatus('error', err.message);
+    } finally {
+      btnChangePassword.disabled = false;
+    }
+  });
+}
 
 init();
