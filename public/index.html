@@ -82,6 +82,27 @@
           <button id="btn-logout" class="btn btn-outline-danger" data-i18n="dash.logout">Keluar</button>
         </div>
 
+        <!--
+          Konteks aktif: organisasi + unit tempat pengguna bekerja sekarang.
+          Server selalu menyusun ulang konteks ini dari database pada tiap
+          permintaan; yang dipilih di sini hanya preferensi tampilan dan
+          dikirim balik lewat PUT /api/user/current-context untuk diverifikasi.
+          Baris ini tampil untuk setiap pengguna yang sudah punya unit; bila
+          hanya ada satu organisasi dan satu unit, pemilihnya ditampilkan
+          nonaktif sebagai penanda konteks, bukan disembunyikan.
+        -->
+        <div id="context-bar" class="context-bar hidden">
+          <div class="context-field">
+            <label for="ctx-org" data-i18n="ctx.orgLabel">Organisasi aktif</label>
+            <select id="ctx-org" data-i18n-aria="ctx.switchOrg"></select>
+          </div>
+          <div class="context-field" id="ctx-unit-field">
+            <label for="ctx-unit" data-i18n="ctx.unitLabel">Unit aktif</label>
+            <select id="ctx-unit" data-i18n-aria="ctx.switchUnit"></select>
+          </div>
+          <p id="context-status" class="panel-status hidden" role="status" aria-live="polite"></p>
+        </div>
+
         <div id="notif-panel" class="notif-panel hidden">
           <div class="notif-panel-head">
             <h3 data-i18n="notif.panelTitle">Notifikasi Platform</h3>
@@ -105,6 +126,20 @@
 
           <div id="notif-list" class="notif-list">
             <!-- Daftar notifikasi dirender di sini -->
+          </div>
+
+          <div id="org-notif-block" class="org-notif-block hidden">
+            <div class="org-notif-head">
+              <h4 data-i18n="orgNotif.inboxTitle">Pengumuman Organisasi</h4>
+              <span id="org-notif-count" class="org-notif-count hidden">0</span>
+            </div>
+            <p class="text-muted small" data-i18n="orgNotif.inboxHint">
+              Pesan dari pengelola organisasi tempat Anda menjadi anggota.
+            </p>
+            <div id="org-notif-inbox" class="notif-list"></div>
+            <button id="btn-org-notif-read-all" class="btn btn-ghost btn-sm hidden" type="button" data-i18n="orgNotif.markAllRead">
+              Tandai semua dibaca
+            </button>
           </div>
         </div>
 
@@ -199,12 +234,40 @@
           </label>
           <p class="text-muted small" data-i18n="settings.notifPlatformHint">Bila dimatikan, pesan platform tidak dikirim sebagai push ke perangkat ini.</p>
 
+          <label class="switch-row">
+            <input type="checkbox" id="pref-org-notif" checked>
+            <span data-i18n="settings.notifOrg">Terima pengumuman dari pengelola organisasi saya</span>
+          </label>
+          <p class="text-muted small" data-i18n="settings.notifOrgHint">Bila dimatikan, pengumuman organisasi tidak muncul di lonceng dan tidak dikirim sebagai push. Notifikasi platform tetap diterima.</p>
+
           <label for="user-birth-date" data-i18n="settings.birthDateLabel">Tanggal lahir</label>
           <input type="date" id="user-birth-date" autocomplete="bday">
           <button id="btn-save-birth-date" class="btn btn-secondary btn-sm" type="button" data-i18n="settings.saveBirthDate">Simpan Tanggal Lahir</button>
           <p id="birth-date-info" class="text-muted small" data-i18n="settings.birthDateEmpty">
             Dipakai untuk menerima notifikasi yang ditujukan ke rentang usia tertentu (mis. pengumuman untuk remaja masjid).
           </p>
+        </div>
+
+        <div id="security-panel" class="settings-box">
+          <h3 data-i18n="settings.securityTitle">Keamanan Akun</h3>
+          <p class="text-muted small" data-i18n="settings.securityHint">
+            Ganti kata sandi bila akun ini pernah dipakai di perangkat lain. Setelah berhasil, semua perangkat lain otomatis dikeluarkan dan harus masuk ulang.
+          </p>
+
+          <form id="change-password-form" class="form-group">
+            <label for="cp-current" data-i18n="settings.currentPassword">Kata Sandi Sekarang</label>
+            <input type="password" id="cp-current" autocomplete="current-password" required>
+
+            <label for="cp-new" data-i18n="settings.newPassword">Kata Sandi Baru (min 8 karakter)</label>
+            <input type="password" id="cp-new" autocomplete="new-password" required minlength="8">
+
+            <label for="cp-confirm" data-i18n="settings.confirmPassword">Ulangi Kata Sandi Baru</label>
+            <input type="password" id="cp-confirm" autocomplete="new-password" required minlength="8">
+
+            <button type="submit" id="btn-change-password" class="btn btn-secondary" data-i18n="settings.changePasswordButton">Simpan Kata Sandi Baru</button>
+          </form>
+
+          <p id="change-password-status" class="panel-status hidden" role="status" aria-live="polite"></p>
         </div>
 
         <div id="backup-panel" class="settings-box">
@@ -246,6 +309,44 @@
           <p class="text-muted small">
             <button id="btn-backup-help" class="btn-link" type="button" data-i18n="backup.help">Panduan singkat backup &amp; restore</button>
           </p>
+        </div>
+
+        <div id="org-notif-panel" class="settings-box org-notif-panel hidden">
+          <h3 data-i18n="orgNotif.panelTitle">Kirim Pengumuman Organisasi</h3>
+          <p class="text-muted small" data-i18n="orgNotif.panelHint">
+            Pengumuman hanya sampai ke anggota aktif organisasi Anda sendiri. Anggota biasa tidak bisa mengirim.
+          </p>
+
+          <form id="org-notif-form" class="form-group">
+            <label for="on-org" data-i18n="orgNotif.orgLabel">Organisasi</label>
+            <select id="on-org"></select>
+
+            <label for="on-unit" data-i18n="orgNotif.unitLabel">Unit asal (opsional)</label>
+            <select id="on-unit">
+              <option value="" data-i18n="orgNotif.unitAll">Atas nama organisasi</option>
+            </select>
+
+            <label for="on-title" data-i18n="orgNotif.titleLabel">Judul</label>
+            <input type="text" id="on-title" maxlength="120" placeholder="Kerja bakti Sabtu pagi" data-i18n-placeholder="orgNotif.titlePlaceholder" required>
+
+            <label for="on-body" data-i18n="orgNotif.bodyLabel">Isi pengumuman</label>
+            <textarea id="on-body" rows="4" maxlength="2000" placeholder="Tulis keterangan singkat: waktu, tempat, dan yang perlu dibawa." data-i18n-placeholder="orgNotif.bodyPlaceholder" required></textarea>
+
+            <label for="on-url" data-i18n="orgNotif.urlLabel">Tautan (opsional)</label>
+            <input type="text" id="on-url" maxlength="500" placeholder="https://... atau /halaman-di-aplikasi" data-i18n-placeholder="orgNotif.urlPlaceholder">
+
+            <label for="on-expires" data-i18n="orgNotif.expiresLabel">Berhenti tampil setelah (opsional)</label>
+            <input type="datetime-local" id="on-expires">
+            <p class="text-muted small" data-i18n="orgNotif.expiresHint">Kosongkan bila pengumuman tidak perlu kedaluwarsa.</p>
+
+            <p id="org-notif-recipients" class="text-muted small"></p>
+            <p id="org-notif-result" class="panel-status hidden" role="status" aria-live="polite"></p>
+
+            <button type="submit" class="btn btn-primary" data-i18n="orgNotif.send">Kirim Pengumuman</button>
+          </form>
+
+          <h4 class="org-notif-history-title" data-i18n="orgNotif.historyTitle">Riwayat pengumuman</h4>
+          <div id="org-notif-history" class="org-notif-history"></div>
         </div>
 
         <div id="platform-panel" class="platform-panel hidden">

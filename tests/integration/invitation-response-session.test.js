@@ -314,7 +314,7 @@ describe('Security: respons undangan dan pencabutan sesi', () => {
    * 2. PENCABUTAN MEMBERSHIP DAN SESI
    * ================================================================ */
 
-  it('pencabutan mencabut SEMUA sesi pengguna, bukan hanya keanggotaannya', async () => {
+  it('pencabutan hanya menonaktifkan keanggotaan unit, bukan seluruh sesi pengguna', async () => {
     const owner = await daftar('owner-cabut-sesi@amanah.org');
     const anggota = await daftar('anggota-cabut-sesi@amanah.org');
     const { unitId } = await buatOrgDenganUnit(owner.token, 'YYS-CABUT');
@@ -334,17 +334,59 @@ describe('Security: respons undangan dan pencabutan sesi', () => {
     });
     assert.equal(remove.status, 200);
 
-    // Dokumen perilaku saat ini: seluruh sesi pengguna di panggil `revokeAllSessions`
+    // Perilaku sekarang: keanggotaan ditandai RESIGNED, sesi TIDAK disentuh.
+    // Model perizinan memeriksa keanggotaan di setiap request, jadi mencabut
+    // sesi global akan menghukum orang itu di unit lain yang masih sah.
     const sisa = db.prepare(
       `SELECT COUNT(*) AS c FROM user_sessions WHERE user_id = ? AND revoked_at IS NULL`
     ).bind(anggota.userId).first();
-    assert.equal(Number(sisa.c), 0, 'removeMember() mencabut semua sesi, bukan hanya keanggotaan unit');
+    assert.equal(Number(sisa.c), 2, 'kedua sesi harus tetap hidup setelah pencabutan keanggotaan');
 
-    // Kedua token lama sama-sama mati (401), bukan hanya yang terakhir dipakai
+    const baris = db.prepare('SELECT status FROM memberships WHERE id = ?').bind(membership.id).first();
+    assert.ok(baris, 'baris keanggotaan tidak dihapus (riwayat transaksi/kegiatan tetap utuh)');
+    assert.equal(baris.status, 'RESIGNED');
+
+    // Kedua token lama masih sah sebagai identitas, tetapi tidak lagi punya
+    // akses ke unit ini: 404, bukan 401 dan bukan 403.
     for (const [nama, token] of [['sesi-1', anggota.token], ['sesi-2', sesiKedua.token]]) {
-      const res = await apiCall(`/api/units/${unitId}`, { token });
-      assert.equal(res.status, 401, `${nama}: token lama harus ditolak setelah pencabutan`);
+      const keUnit = await apiCall(`/api/units/${unitId}`, { token });
+      assert.equal(keUnit.status, 404, `${nama}: unit yang dicabut harus tertutup pada request berikutnya`);
+      const profil = await apiCall('/api/auth/me', { token });
+      assert.equal(profil.status, 200, `${nama}: sesi tetap sah untuk kebutuhan lain`);
+      const unitDiProfil = (profil.data.data.units || []).map((u) => u.unit_id);
+      assert.equal(unitDiProfil.includes(unitId), false, `${nama}: unit yang dicabut tidak boleh muncul di profil`);
     }
+  });
+
+  it('pencabutan tercatat di audit_logs lengkap dengan organization_id', async () => {
+    const owner = await daftar('owner-audit-cabut@amanah.org');
+    const anggota = await daftar('anggota-audit-cabut@amanah.org');
+    const { orgId, unitId } = await buatOrgDenganUnit(owner.token, 'YYS-AUDIT');
+    tandaiAnggota(anggota.userId, unitId, 'ANGGOTA');
+
+    const membership = db.prepare(
+      `SELECT id FROM memberships WHERE user_id = ? AND unit_id = ?`
+    ).bind(anggota.userId, unitId).first();
+    assert.equal(
+      (await apiCall(`/api/units/${unitId}/members/${membership.id}`, { method: 'DELETE', token: owner.token })).status,
+      200
+    );
+
+    const jejak = db.prepare(`
+      SELECT actor_user_id, unit_id, organization_id, target_type, target_id, diff_json, created_at
+      FROM audit_logs WHERE action = 'MEMBERSHIP_REMOVE' AND target_id = ?
+    `).bind(membership.id).first();
+    assert.ok(jejak, 'pencabutan harus meninggalkan jejak audit');
+    assert.equal(jejak.organization_id, orgId, 'organization_id wajib terisi agar ikut tersaring saat backup');
+    assert.equal(jejak.unit_id, unitId);
+    assert.equal(jejak.actor_user_id, owner.userId);
+    assert.equal(jejak.target_type, 'MEMBERSHIP');
+    assert.ok(jejak.created_at, 'waktu pencabutan harus tercatat');
+
+    // Isi jejak tidak boleh memuat token atau kata sandi apa pun.
+    const isi = String(jejak.diff_json || '');
+    assert.equal(/token|password|hash|secret/i.test(isi), false, `jejak audit memuat data sensitif: ${isi}`);
+    assert.equal(JSON.parse(isi).targetUserId, anggota.userId, 'target pencabutan harus terbaca dari audit');
   });
 
   it('setiap request memeriksa keanggotaan terkini (tanpa cache): keanggotaan RESIGNED langsung menutup akses', async () => {
@@ -407,24 +449,16 @@ describe('Security: respons undangan dan pencabutan sesi', () => {
     });
     assert.equal(remove.status, 200);
 
-    // c. Akses ke Unit A langsung ditolak (sesi sudah dicabut → 401)
+    // c. Akses ke Unit A langsung ditolak (keanggotaan baru dibaca ulang → 404)
     const keA = await apiCall(`/api/units/${unitA}`, { token: ganda.token });
-    assert.equal(keA.status, 401);
+    assert.equal(keA.status, 404);
 
-    // d. Akses ke Unit B dengan sesi yang SAMA juga mati, karena
-    //    removeMember() memakai revokeAllSessions() — bukan hanya membership.
+    // d. Akses ke Unit B dengan sesi yang SAMA tetap jalan: pencabutan di satu
+    //    unit tidak lagi mematikan sesi, jadi tidak perlu login ulang.
     const keB = await apiCall(`/api/units/${unitB}`, { token: ganda.token });
-    assert.equal(keB.status, 401, 'perilaku saat ini: seluruh sesi ikut dicabut');
+    assert.equal(keB.status, 200, 'keanggotaan Unit B tidak boleh ikut tercabut');
 
-    // e. Setelah login ulang, keanggotaan Unit B masih ACTIVE → akses kembali,
-    //    sedangkan Unit A tetap tertutup permanen.
-    const loginUlang = await login(ganda.email);
-    assert.equal((await apiCall(`/api/units/${unitB}`, { token: loginUlang.token })).status, 200,
-      'keanggotaan Unit B tidak boleh ikut tercabut');
-    const keASetelahLogin = await apiCall(`/api/units/${unitA}`, { token: loginUlang.token });
-    assert.equal(keASetelahLogin.status, 404, 'keanggotaan Unit A sudah tidak ada');
-
-    // Keanggotaan B masih ACTIVE dan A RESIGNED di database
+    // e. Keanggotaan Unit B masih ACTIVE, Unit A sudah RESIGNED di database.
     const barisB = db.prepare(`SELECT status FROM memberships WHERE user_id = ? AND unit_id = ?`)
       .bind(ganda.userId, unitB).first();
     assert.equal(barisB.status, 'ACTIVE');
@@ -456,18 +490,23 @@ describe('Security: respons undangan dan pencabutan sesi', () => {
       200
     );
 
-    // 1. Dengan token lama: semuanya 401 (sesi dicabut)
-    assert.equal((await undang(sesiAwal, unitB, 'ANGGOTA', 'calon2@amanah.org')).status, 401);
-    assert.equal((await apiCall(`/api/units/${unitB}/members`, { token: sesiAwal })).status, 401);
+    // 1. Dengan token lama: akses ke B tertutup seketika, karena izin dibaca
+    //    ulang dari database pada setiap permintaan (bukan dari isi token).
+    //    403 di endpoint anggota = tidak berwenang lagi di unit itu;
+    //    404 di detail unit = unit itu tidak lagi terlihat olehnya.
+    assert.equal((await undang(sesiAwal, unitB, 'ANGGOTA', 'calon2@amanah.org')).status, 403);
+    assert.equal((await apiCall(`/api/units/${unitB}/members`, { token: sesiAwal })).status, 404);
+    assert.equal((await apiCall(`/api/units/${unitB}`, { token: sesiAwal })).status, 404);
 
-    // 2. Setelah login ulang: izin KETUA di B tidak boleh hidup kembali
-    const loginUlang = await login(ganda.email);
-    const undangLagi = await undang(loginUlang.token, unitB, 'ANGGOTA', 'calon3@amanah.org');
+    // 2. Sesi itu TIDAK dimatikan: tanpa login ulang, Unit A tetap terbuka.
+    assert.equal((await apiCall(`/api/units/${unitA}`, { token: sesiAwal })).status, 200,
+      'pencabutan di B tidak boleh mengeluarkan pengguna dari A');
+
+    // 3. Izin KETUA di B tidak boleh hidup kembali lewat token maupun login baru.
+    const undangLagi = await undang(sesiAwal, unitB, 'ANGGOTA', 'calon3@amanah.org');
     assert.equal(undangLagi.status, 403, 'izin KETUA harus hilang bersama keanggotaannya');
+    const loginUlang = await login(ganda.email);
     assert.equal((await apiCall(`/api/units/${unitB}`, { token: loginUlang.token })).status, 404);
-
-    // 3. Unit A tetap berjalan seperti biasa
-    assert.equal((await apiCall(`/api/units/${unitA}`, { token: loginUlang.token })).status, 200);
   });
 
   /* ================================================================

@@ -864,17 +864,24 @@ export class PlatformNotificationService {
   getPreferences(userId) {
     const row = this.db
       .prepare(
-        'SELECT platform_notifications, prayer_reminders FROM notification_preferences WHERE user_id = ?'
+        `SELECT platform_notifications, prayer_reminders, organization_notifications
+         FROM notification_preferences WHERE user_id = ?`
       )
       .bind(userId)
       .first();
     return {
       platformNotifications: row ? row.platform_notifications === 1 : true,
-      prayerReminders: row ? row.prayer_reminders === 1 : true
+      prayerReminders: row ? row.prayer_reminders === 1 : true,
+      // Kolom baru (migrasi 0009). Bila baris lama belum punya nilainya,
+      // anggap bersedia menerima — sama seperti bawaan kolom.
+      organizationNotifications:
+        row && row.organization_notifications !== null && row.organization_notifications !== undefined
+          ? row.organization_notifications === 1
+          : true
     };
   }
 
-  savePreferences(userId, { platformNotifications, prayerReminders }) {
+  savePreferences(userId, { platformNotifications, prayerReminders, organizationNotifications }) {
     const current = this.getPreferences(userId);
     const next = {
       platformNotifications:
@@ -882,19 +889,31 @@ export class PlatformNotificationService {
           ? platformNotifications
           : current.platformNotifications,
       prayerReminders:
-        typeof prayerReminders === 'boolean' ? prayerReminders : current.prayerReminders
+        typeof prayerReminders === 'boolean' ? prayerReminders : current.prayerReminders,
+      organizationNotifications:
+        typeof organizationNotifications === 'boolean'
+          ? organizationNotifications
+          : current.organizationNotifications
     };
 
     this.db
       .prepare(
-        `INSERT INTO notification_preferences (user_id, platform_notifications, prayer_reminders, updated_at)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO notification_preferences
+           (user_id, platform_notifications, prayer_reminders, organization_notifications, updated_at)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
            platform_notifications = excluded.platform_notifications,
            prayer_reminders = excluded.prayer_reminders,
+           organization_notifications = excluded.organization_notifications,
            updated_at = excluded.updated_at`
       )
-      .bind(userId, next.platformNotifications ? 1 : 0, next.prayerReminders ? 1 : 0, this.now())
+      .bind(
+        userId,
+        next.platformNotifications ? 1 : 0,
+        next.prayerReminders ? 1 : 0,
+        next.organizationNotifications ? 1 : 0,
+        this.now()
+      )
       .run();
 
     return next;

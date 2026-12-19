@@ -429,13 +429,21 @@ describe('Integration: Manajemen Keanggotaan Unit', () => {
     });
     assert.equal(remove.status, 200);
 
-    // Member tidak bisa akses unit lagi. removeMember() mencabut SEMUA sesi user
-    // itu (lihat memberService), jadi permintaan berikutnya jatuh di 401 sebelum
-    // sempat menyentuh unit: akses berhenti lebih awal, bukan 404.
+    // Member tidak bisa akses unit lagi. removeMember() hanya mengubah status
+    // keanggotaan menjadi RESIGNED, jadi sesinya MASIH sah: permintaan berikutnya
+    // lolos autentikasi (bukan 401) tetapi ditolak saat pemeriksaan
+    // keanggotaan unit → 404, seolah unit itu tidak ada baginya.
     const after = await apiCall(`/api/units/${unitId}`, { token: member.token });
-    assert.equal(after.status, 401);
-    const sessionRow = db.prepare('SELECT revoked_at FROM user_sessions WHERE user_id = ? AND revoked_at IS NULL').bind(member.userId).first();
-    assert.equal(sessionRow, null, 'tidak boleh tersisa sesi aktif milik anggota yang dicabut');
+    assert.equal(after.status, 404, 'akses unit yang dicabut harus ditolak seketika');
+
+    // Sesi tetap hidup: ini yang membedakan perilaku baru dari yang lama.
+    assert.equal((await apiCall('/api/auth/me', { token: member.token })).status, 200,
+      'sesi anggota yang dicabut TIDAK boleh ikut dimatikan');
+
+    // Baris keanggotaan tidak dihapus, hanya ditandai RESIGNED (riwayat utuh).
+    const baris = db.prepare('SELECT status FROM memberships WHERE id = ?').bind(membership.id).first();
+    assert.ok(baris, 'baris keanggotaan tidak boleh dihapus');
+    assert.equal(baris.status, 'RESIGNED');
   });
 
   /* ------------------------------------------------------------ 13. OWNER terakhir tidak bisa dicabut */

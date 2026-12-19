@@ -106,6 +106,7 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 - [`docs/dukungan-bahasa.md`](docs/dukungan-bahasa.md) — cara kerja i18n dan cara memverifikasinya
 - [`docs/deployment/domain-plan.md`](docs/deployment/domain-plan.md) — rencana domain tanpa deployment
 - [`docs/security/sesi-dan-token.md`](docs/security/sesi-dan-token.md) — mekanisme sesi yang benar-benar ada
+- [`docs/security/lupa-password.md`](docs/security/lupa-password.md) — rancangan pemulihan kata sandi yang **belum** dibuat, beserta prasyaratnya
 - [`docs/oss/claude-for-oss.md`](docs/oss/claude-for-oss.md) — bahan pendaftaran program, terverifikasi
 - [`docs/decisions/0001-arsitektur-dan-stack.md`](docs/decisions/0001-arsitektur-dan-stack.md) — ADR arsitektur
 

@@ -14,7 +14,8 @@
     "test:watch": "node --test --watch \"tests/**/*.test.js\"",
     "migrate:local": "node scripts/migrate.mjs",
     "deploy": "wrangler deploy",
-    "deploy:preview": "wrangler deploy --env preview"
+    "deploy:preview": "wrangler deploy --env preview",
+    "test:e2e:konteks": "node tests/e2e/pemilih-konteks.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.42.0"

@@ -199,11 +199,155 @@ export class RbacService {
     `).bind(userId).all().results;
   }
 
-  recordAudit({ unitId, actorUserId, action, targetType, targetId, diff }) {
+  /**
+   * Daftar organisasi tempat pengguna punya keanggotaan AKTIF (paling sedikit
+   * satu unit).
+   *
+   * Berbeda dari `/api/orgs` yang menurunkan daftarnya dari unit, fungsi ini
+   * adalah sumber data untuk pemilih konteks: setiap baris membawa jumlah unit
+   * dan nama unit yang sah, sehingga frontend tidak perlu menebak. Hanya
+   * `memberships.status = 'ACTIVE'` yang dihitung, jadi anggota yang sudah
+   * RESIGNED tidak lagi melihat organisasi itu setelah muat ulang.
+   */
+  async listUserOrganizations(userId) {
+    if (!userId) return [];
+    const rows = this.db.prepare(`
+      SELECT o.id AS organization_id, o.code AS organization_code, o.name AS organization_name,
+             u.id AS unit_id, u.code AS unit_code, u.name AS unit_name, u.institution_type,
+             r.code AS role_code
+      FROM memberships m
+      JOIN organization_units u ON u.id = m.unit_id
+      JOIN organizations o ON o.id = u.organization_id
+      JOIN roles r ON r.id = m.role_id
+      WHERE m.user_id = ? AND m.status = 'ACTIVE'
+      ORDER BY o.name ASC, u.name ASC
+    `).bind(userId).all().results;
+
+    const byOrg = new Map();
+    for (const row of rows || []) {
+      if (!byOrg.has(row.organization_id)) {
+        byOrg.set(row.organization_id, {
+          organization_id: row.organization_id,
+          organization_code: row.organization_code,
+          organization_name: row.organization_name,
+          units: []
+        });
+      }
+      const org = byOrg.get(row.organization_id);
+      // Satu pengguna bisa punya dua peran di unit yang sama; unit cukup sekali.
+      if (!org.units.some((u) => u.unit_id === row.unit_id)) {
+        org.units.push({
+          unit_id: row.unit_id,
+          unit_code: row.unit_code,
+          unit_name: row.unit_name,
+          institution_type: row.institution_type,
+          role_code: row.role_code
+        });
+      }
+    }
+
+    return Array.from(byOrg.values()).map((org) => ({
+      ...org,
+      unitCount: org.units.length
+    }));
+  }
+
+  /**
+   * Tentukan konteks (organisasi + unit) yang sah untuk pengguna.
+   *
+   * Aturan — dan ini yang membuat `organization_id`/`unit_id` dari browser
+   * tidak pernah menjadi bukti izin:
+   *   1. Konteks SELALU dibangun ulang dari database pada setiap permintaan.
+   *      Daftar `organizations` dari klien hanya dipakai sebagai *preferensi*:
+   *      nilai yang tidak ada di daftar sah diabaikan, bukan dipercaya.
+   *   2. `unit_id` yang disebut harus unit yang benar-benar diikuti pengguna
+   *      dengan keanggotaan AKTIF, dan (bila `organization_id` juga disebut)
+   *      harus berada di bawah organisasi itu.
+   *   3. Tidak ada tebakan: bila unit yang
+   *      diminta tidak sah, hasilnya `{ organizationId: null, unitId: null }`.
+   *      Pemanggil tidak boleh menebak "organisasi pertama" darinya.
+   *
+   * @returns {Promise<{organizationId: string|null, unitId: string|null,
+   *   organization: object|null, unit: object|null, organizations: object[],
+   *   memberships: object[]}>}
+   */
+  async resolveContext(userId, { organizationId, unitId } = {}) {
+    const organizations = await this.listUserOrganizations(userId);
+    const memberships = await this.listUserUnits(userId);
+
+    const wantedOrg = typeof organizationId === 'string' ? organizationId.trim() : null;
+    const wantedUnit = typeof unitId === 'string' ? unitId.trim() : null;
+
+    let org = null;
+    if (wantedOrg) org = organizations.find((o) => o.organization_id === wantedOrg) || null;
+
+    let unit = null;
+    if (wantedUnit) {
+      unit = memberships.find((u) => u.unit_id === wantedUnit) || null;
+      // Unit sah tetapi berada di organisasi lain dari yang diminta: kombinasi
+      // itu tidak pernah berlaku, jadi seluruh konteks ditolak.
+      if (unit && org && unit.organization_id !== org.organization_id) unit = null;
+      if (!unit) org = null;
+    }
+
+    // Organisasi saja (tanpa unit): organisasi yang sah membawa unit-unitnya,
+    // dan unit pertama yang sah dipakai sebagai konteks unit bawaan.
+    if (org && !unit) {
+      const firstUnit = org.units[0] || null;
+      unit = firstUnit ? memberships.find((u) => u.unit_id === firstUnit.unit_id) || null : null;
+    }
+
+    // Unit saja: organisasinya diturunkan dari unit itu.
+    if (unit && !org) {
+      org = organizations.find((o) => o.organization_id === unit.organization_id) || null;
+    }
+
+    return {
+      organizationId: org?.organization_id || null,
+      unitId: unit?.unit_id || null,
+      organization: org || null,
+      unit: unit || null,
+      organizations,
+      memberships
+    };
+  }
+
+  /**
+   * Apakah pengguna masih anggota AKTIF unit ini?
+   *
+   * Dipakai endpoint yang menerima `unit_id` dari klien. Jawabannya selalu dari
+   * database, bukan dari token: perubahan keanggotaan (mis. RESIGNED) langsung
+   * berlaku pada permintaan berikutnya tanpa menunggu sesi kedaluwarsa.
+   */
+  async isActiveUnitMember(userId, unitId) {
+    if (!userId || !unitId) return false;
+    const row = this.db
+      .prepare(`SELECT id FROM memberships WHERE user_id = ? AND unit_id = ? AND status = 'ACTIVE'`)
+      .bind(userId, unitId)
+      .first();
+    return Boolean(row);
+  }
+
+  /**
+   * Catat peristiwa audit ke `audit_logs`.
+   *
+   * `organization_id` TIDAK pernah diambil dari body permintaan. Urutannya:
+   *   1. bila ada `unitId`, organisasinya dibaca dari relasi
+   *      `organization_units.organization_id` — unit yang dimaksud sudah
+   *      diverifikasi server sebelum fungsi ini dipanggil;
+   *   2. bila tidak ada unit, `organizationId` eksplisit hanya dipakai kalau
+   *      organisasi itu benar-benar ada di tabel `organizations`;
+   *   3. selain itu `null` — peristiwa platform tidak dipaksa masuk ke
+   *      organisasi mana pun, dan tidak ada tebakan "organisasi pertama".
+   *
+   * Fungsi ini sinkron dan tetap dipanggil tanpa `await` di beberapa tempat.
+   */
+  recordAudit({ unitId, organizationId, actorUserId, action, targetType, targetId, diff }) {
     const auditId = generateId('adt');
+    const resolvedOrganizationId = this.resolveAuditOrganizationId({ unitId, organizationId });
     this.db.prepare(`
-      INSERT INTO audit_logs (id, unit_id, actor_user_id, action, target_type, target_id, diff_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO audit_logs (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       auditId,
       unitId || null,
@@ -211,7 +355,28 @@ export class RbacService {
       action,
       targetType,
       targetId,
-      diff ? JSON.stringify(diff) : null
+      diff ? JSON.stringify(diff) : null,
+      resolvedOrganizationId
     ).run();
+  }
+
+  /**
+   * Tentukan organisasi sebuah baris audit. Lihat `recordAudit()`.
+   * Mengembalikan `null` bila konteksnya memang tidak menyebut organisasi.
+   */
+  resolveAuditOrganizationId({ unitId, organizationId } = {}) {
+    if (unitId) {
+      const unit = this.db
+        .prepare('SELECT organization_id FROM organization_units WHERE id = ?')
+        .bind(unitId)
+        .first();
+      return unit?.organization_id || null;
+    }
+    if (!organizationId) return null;
+    const org = this.db
+      .prepare('SELECT id FROM organizations WHERE id = ?')
+      .bind(organizationId)
+      .first();
+    return org?.id || null;
   }
 }

@@ -342,11 +342,23 @@ export async function changeMemberRole({ db, unitId, membershipId, newRoleCode, 
 }
 
 /**
- * Cabut membership (hanya OWNER, member:remove).
- * Mencegah pencabutan OWNER terakhir tanpa serah terima.
- * Mencabut sesi pengguna (revokeAllSessions) supaya akses langsung berhenti.
+ * Cabut membership dari satu unit (hanya pemegang member:remove).
+ *
+ * Perilaku yang disengaja:
+ *  - Baris membership ditandai `RESIGNED`, TIDAK dihapus. Riwayat transaksi,
+ *    kegiatan, dan audit yang menunjuk keanggotaan ini tetap utuh.
+ *  - Sesi pengguna TIDAK dicabut. Keputusan ini diambil karena setiap request
+ *    yang menyentuh unit sudah memeriksa keanggotaan terkini di basis data
+ *    (tanpa cache), jadi pencabutan langsung berlaku pada request berikutnya.
+ *    Mencabut semua sesi berarti mengeluarkan orang itu juga dari unit dan
+ *    organisasi lain yang masih sah — hukuman yang jauh lebih besar daripada
+ *    kehilangan satu unit. Pencabutan sesi global tetap ada untuk alasan
+ *    keamanan akun (ganti kata sandi, akun dinonaktifkan), bukan untuk
+ *    perubahan keanggotaan.
+ *  - OWNER terakhir tidak dapat dicabut tanpa serah terima kepemilikan.
+ *  - Setiap pencabutan dicatat ke `audit_logs` beserta `organization_id`.
  */
-export async function removeMember({ db, unitId, membershipId, actorUserId, authService }) {
+export async function removeMember({ db, unitId, membershipId, actorUserId }) {
   const membership = db.prepare(`
     SELECT m.*, r.code AS role_code, u.organization_id
     FROM memberships m
@@ -370,26 +382,43 @@ export async function removeMember({ db, unitId, membershipId, actorUserId, auth
   }
 
   const nowIso = new Date().toISOString();
-  db.prepare(`
-    UPDATE memberships SET status = 'RESIGNED', updated_at = ? WHERE id = ?
+  const diubah = db.prepare(`
+    UPDATE memberships SET status = 'RESIGNED', updated_at = ?
+    WHERE id = ? AND status = 'ACTIVE'
   `).bind(nowIso, membershipId).run();
 
-  // Cabut semua sesi user ini (pakai AuthService jika disediakan)
-  if (authService && typeof authService.revokeAllSessions === 'function') {
-    await authService.revokeAllSessions(membership.user_id);
-  } else {
-    // Fallback: update langsung
-    db.prepare(`
-      UPDATE user_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL
-    `).bind(nowIso, membership.user_id).run();
+  // Penjaga balapan: kalau dua pemanggil mencabut bersamaan, hanya satu yang
+  // benar-benar mengubah. Yang kedua diberi tahu alih-alih diam-diam "sukses".
+  const perubahan = diubah && diubah.meta ? Number(diubah.meta.changes || 0) : 1;
+  if (perubahan === 0) {
+    return { success: true, unchanged: true, status: 'RESIGNED' };
   }
+
+  // Sesi TIDAK dicabut di sini: lihat catatan di atas fungsi. Akses ke unit ini
+  // berhenti karena pemeriksaan keanggotaan per request, bukan karena token mati.
 
   db.prepare(`
     INSERT INTO audit_logs (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
     VALUES (?, ?, ?, 'MEMBERSHIP_REMOVE', 'MEMBERSHIP', ?, ?, ?)
-  `).bind(generateId('aud'), unitId, actorUserId, membershipId, JSON.stringify({ removedUserId: membership.user_id, removedRole: membership.role_code }), membership.organization_id).run();
+  `).bind(
+    generateId('aud'),
+    unitId,
+    actorUserId,
+    membershipId,
+    JSON.stringify({
+      action: 'RESIGNED',
+      targetUserId: membership.user_id,
+      targetRole: membership.role_code,
+      previousStatus: membership.status,
+      // Dicatat supaya jelas di jejak audit bahwa ini bukan penghapusan data
+      // dan bukan pencabutan sesi.
+      rowDeleted: false,
+      sessionsRevoked: 0
+    }),
+    membership.organization_id
+  ).run();
 
-  return { success: true };
+  return { success: true, unchanged: false, status: 'RESIGNED' };
 }
 
 /**

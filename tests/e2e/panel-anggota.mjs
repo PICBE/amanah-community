@@ -85,6 +85,10 @@ try {
   await page.waitForSelector('#units-list .unit-members-btn', { timeout: 10000 });
   cek('OWNER melihat tombol "Kelola Anggota"', true);
 
+  // ID unit disimpan untuk pemeriksaan akses di akhir: tombol kelola anggota
+  // membawa `data-unit`, jadi tidak perlu menebak dari DOM lain.
+  const unitIdOwner = await page.$eval('#units-list .unit-members-btn', (el) => el.dataset.unit);
+
   // 2. Panel terbuka dan memuat pemilik sendiri
   await page.click('#units-list .unit-members-btn');
   await page.waitForFunction(
@@ -220,12 +224,42 @@ try {
   const statusCabut = await page.$eval('#members-status', (el) => el.textContent).catch(() => '');
   cek('anggota tercabut dari daftar', tercabut, statusCabut.slice(0, 120));
 
-  // Sesi akun kedua harus mati seketika
-  const statusSetelahCabut = await page2.evaluate(async () => {
-    const r = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${localStorage.getItem('amanah_token')}` } });
-    return r.status;
+  // Akses akun kedua ke unit ini harus putus seketika.
+  //
+  // Yang TIDAK terjadi: sesinya tidak dimatikan. `removeMember()` sengaja hanya
+  // menandai keanggotaan RESIGNED dan tidak mencabut sesi (lihat catatan di
+  // memberService.js): orang yang dicabut dari satu unit tetap boleh memakai
+  // akunnya untuk unit lain yang masih diikutinya. Jadi yang diperiksa di sini
+  // adalah efek yang memang dijanjikan — unit hilang dari daftar dan endpoint
+  // unit menjawab 404 — bukan 401 pada /auth/me.
+  const keadaanSetelahCabut = await page2.evaluate(async () => {
+    const auth = { Authorization: `Bearer ${localStorage.getItem('amanah_token')}` };
+    const me = await fetch('/api/auth/me', { headers: auth });
+    const meData = me.status === 200 ? (await me.json()).data : null;
+    const units = await fetch('/api/units', { headers: auth });
+    return {
+      me: me.status,
+      unitCount: meData && Array.isArray(meData.units) ? meData.units.length : -1,
+      unitsList: units.status
+    };
   });
-  cek('sesi anggota yang dicabut tidak berlaku lagi', statusSetelahCabut === 401, `status=${statusSetelahCabut}`);
+  cek(
+    'unit tercabut hilang dari akun anggota (sesi tetap sah)',
+    keadaanSetelahCabut.me === 200 &&
+      keadaanSetelahCabut.unitCount === 0 &&
+      keadaanSetelahCabut.unitsList === 200,
+    `me=${keadaanSetelahCabut.me} units=${keadaanSetelahCabut.unitCount}`
+  );
+
+  // Endpoint unit itu sendiri harus menolak: anggota yang sudah dicabut tidak
+  // lagi boleh membaca daftar anggota (404, bukan 403 — unitnya disembunyikan).
+  const statusAnggotaDicabut = await page2.evaluate(async (unitId) => {
+    const r = await fetch(`/api/units/${unitId}/members`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem('amanah_token')}` }
+    });
+    return r.status;
+  }, unitIdOwner);
+  cek('anggota yang dicabut tidak bisa membaca daftar anggota', statusAnggotaDicabut === 404, `status=${statusAnggotaDicabut}`);
 
   // 8. Konsol bersih
   const galatNyata = galatKonsol.filter((t) => !/Failed to load resource.*40[0134]/.test(t));

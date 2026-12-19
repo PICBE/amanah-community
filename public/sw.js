@@ -2,7 +2,7 @@
  * Sprint 5 akan menambahkan IndexedDB + outbox sinkronisasi.
  * Naikkan VERSION setiap kali aset shell (app.js/app.css/index.html) berubah.
  */
-const VERSION = 'amanah-v9';
+const VERSION = 'amanah-v14';
 const SHELL = [
   '/',
   '/index.html',
@@ -110,18 +110,31 @@ self.addEventListener('push', (event) => {
     data = { title: 'Amanah Community', body: event.data ? event.data.text() : '' };
   }
 
-  const isPlatform = (data.type || 'platform') === 'platform';
+  // Chrome/Android wajib menampilkan notifikasi untuk setiap push. Push tanpa
+  // muatan (mis. uji dari DevTools atau pengingat kosong) tetap diberi judul,
+  // kalau tidak peramban mencatat galat "push event was not shown".
+  if (!data.title && !data.body) {
+    data = { ...data, title: 'Amanah Community', body: data.body || '' };
+  }
+
+  // Jenis push menentukan lonceng mana yang harus disegarkan di aplikasi:
+  // `platform` -> /user/notifications, `organization` -> /user/organization-notifications.
+  const type = data.type || 'platform';
+  const notificationId = data.notificationId || data.notification_id || null;
+  // Satu tag per siaran: dua pengumuman berbeda tidak saling menimpa di baki
+  // notifikasi, tetapi kiriman ulang siaran yang sama tetap memakai satu kartu.
+  const tag = `${type}-${notificationId || 'umum'}`;
   const title = data.title || 'Amanah Community';
   const options = {
     body: data.body || '',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
-    tag: isPlatform ? `platform-${data.notificationId || 'umum'}` : 'amanah-umum',
+    tag,
     renotify: false,
     data: {
       url: data.url || '/',
-      notificationId: data.notificationId || null,
-      type: data.type || 'platform'
+      notificationId,
+      type
     }
   };
   if (data.image) options.image = data.image;
@@ -130,9 +143,14 @@ self.addEventListener('push', (event) => {
     (async () => {
       await self.registration.showNotification(title, options);
       // Beri tahu semua tab yang terbuka agar jumlah belum dibaca disegarkan.
+      // `type` dikirim balik supaya aplikasi tahu lonceng mana yang harus dimuat ulang.
       const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of clientList) {
-        client.postMessage({ type: 'notification-received', notificationId: options.data.notificationId });
+        client.postMessage({
+          type: 'notification-received',
+          notificationId,
+          notificationType: type
+        });
       }
     })()
   );
@@ -151,7 +169,10 @@ self.addEventListener('notificationclick', (event) => {
           await client.focus();
           client.postMessage({
             type: 'push',
-            notificationId: event.notification.data?.notificationId || null
+            notificationId: event.notification.data?.notificationId || null,
+            // Tanpa ini aplikasi tidak tahu lonceng mana yang harus disegarkan
+            // saat notifikasi diklik (platform atau organisasi).
+            notificationType: event.notification.data?.type || 'platform'
           });
           return;
         }
