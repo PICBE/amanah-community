@@ -521,6 +521,85 @@ describe('Backup & Restore — lingkup organisasi', () => {
     assert.equal(audit.action, 'UNIT_CREATE');
   });
 
+  it('Peran PLATFORM/UNIT tidak bisa dipakai sebagai peran tingkat organisasi', async () => {
+    // organization_memberships satu-satunya sumber wewenang tingkat organisasi
+    // (ADR 0002). File yang diubah manual tidak boleh menempelkan peran PLATFORM
+    // atau UNIT ke baris itu — hasilnya wewenang lintas unit tanpa keputusan.
+    for (const roleId of ['role_platform_owner', 'role_unit_owner', 'role_platform_support']) {
+      const payload = {
+        _meta: { app: 'amanah-community', version: '0.2.0', organizationId: ORG_ID },
+        data: {
+          organization_memberships: [{
+            id: 'omem_palsu', user_id: USER_ID, organization_id: ORG_ID,
+            role_id: roleId, status: 'ACTIVE'
+          }]
+        }
+      };
+      const file = await wrapPayload(payload, 'rahasia123');
+
+      await assert.rejects(
+        () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+        /bukan ORGANIZATION/,
+        'peran ' + roleId + ' harus ditolak'
+      );
+    }
+    assert.equal(count(db, 'organization_memberships'), 0, 'tidak ada baris yang boleh masuk');
+  });
+
+  it('Peran organisasi yang tidak dikenal ditolak dengan pesan jelas, bukan galat kunci asing', async () => {
+    const payload = {
+      _meta: { app: 'amanah-community', version: '0.2.0', organizationId: ORG_ID },
+      data: {
+        organization_memberships: [{
+          id: 'omem_hantu', user_id: USER_ID, organization_id: ORG_ID,
+          role_id: 'role_hantu_tidak_ada', status: 'ACTIVE'
+        }]
+      }
+    };
+    const file = await wrapPayload(payload, 'rahasia123');
+
+    await assert.rejects(
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      /tidak dikenal di database tujuan/
+    );
+  });
+
+  it('Status peran tingkat organisasi divalidasi sebelum transaksi berjalan', async () => {
+    const payload = {
+      _meta: { app: 'amanah-community', version: '0.2.0', organizationId: ORG_ID },
+      data: {
+        organization_memberships: [{
+          id: 'omem_status', user_id: USER_ID, organization_id: ORG_ID,
+          role_id: 'role_org_owner', status: 'AKTIF'
+        }]
+      }
+    };
+    const file = await wrapPayload(payload, 'rahasia123');
+
+    await assert.rejects(
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      /Status anggota tidak valid: AKTIF/
+    );
+  });
+
+  it('organization_memberships menolak kolom di luar allowlist (token undangan)', async () => {
+    const payload = {
+      _meta: { app: 'amanah-community', version: '0.2.0', organizationId: ORG_ID },
+      data: {
+        organization_memberships: [{
+          id: 'omem_token', user_id: USER_ID, organization_id: ORG_ID,
+          role_id: 'role_org_owner', status: 'ACTIVE', invite_token_hash: 'palsu'
+        }]
+      }
+    };
+    const file = await wrapPayload(payload, 'rahasia123');
+
+    await assert.rejects(
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      /Kolom tidak dikenal/
+    );
+  });
+
   it('Isi backup tidak memuat password hash, token, atau kunci VAPID', async () => {
     const backup = await exportBackup(db, 'rahasia123', ORG_ID);
     const payload = await decryptPayload(backup, 'rahasia123');
