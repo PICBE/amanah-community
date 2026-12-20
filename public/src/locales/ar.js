@@ -483,6 +483,37 @@
     'reports.replyTooShort': 'الرد يحتاج حرفين على الأقل.',
     'reports.loadFailed': 'تعذّر تحميل التقارير: {{error}}',
     'reports.replyFailed': 'تعذّر الحفظ: {{error}}',
-    'reports.detailFailed': 'تعذّر تحميل تفاصيل التقرير: {{error}}'
+    'reports.detailFailed': 'تعذّر تحميل تفاصيل التقرير: {{error}}',
+
+    // لوحة «طاقم المنصّة» (منح/سحب أدوار PLATFORM_*).
+    'pstaff.title': 'طاقم المنصّة',
+    'pstaff.hint': 'دور المنصّة يمنح الوصول إلى لوحات الإدارة. المنح والسحب إذنان منفصلان، وكل تغيير يُسجَّل في سجل التدقيق مع سببه.',
+    'pstaff.grantTitle': 'منح دور أو تغييره',
+    'pstaff.emailLabel': 'بريد الحساب',
+    'pstaff.emailPlaceholder': 'name@example.com',
+    'pstaff.roleLabel': 'الدور',
+    'pstaff.chooseRole': 'اختر دورًا…',
+    'pstaff.confirmLabel': 'أعد كتابة بريد الحساب',
+    'pstaff.confirmPlaceholder': 'name@example.com',
+    'pstaff.reasonLabel': 'السبب (١٠ أحرف على الأقل)',
+    'pstaff.submit': 'حفظ الدور',
+    'pstaff.refresh': 'تحديث',
+    'pstaff.empty': 'لا يوجد طاقم منصّة مسجَّل بعد.',
+    'pstaff.ownerCount': 'مُلّاك المنصّة: {{count}}',
+    'pstaff.rolePLATFORM_OWNER': 'مالك المنصّة',
+    'pstaff.rolePLATFORM_SUPPORT': 'دعم المنصّة',
+    'pstaff.rolePLATFORM_FINANCE': 'مالية المنصّة',
+    'pstaff.rolePLATFORM_AUDITOR': 'مدقّق المنصّة',
+    'pstaff.grantedBy': 'منحه {{name}}',
+    'pstaff.since': 'منذ {{date}}',
+    'pstaff.self': 'هذا الحساب',
+    'pstaff.revoke': 'سحب الدور',
+    'pstaff.revokeAsk': 'سبب سحب دور {{role}} من {{email}} (١٠ أحرف على الأقل):',
+    'pstaff.lastOwner': 'لا يمكن سحب الدور من مالك المنصّة الأخير.',
+    'pstaff.granted': 'مُنح دور {{role}} إلى {{email}}.',
+    'pstaff.revoked': 'سُحب دور {{role}} من {{email}}.',
+    'pstaff.failed': 'فشل: {{error}}',
+    'pstaff.noGrantRight': 'هذا الحساب لا يملك منح أدوار المنصّة.',
+    'pstaff.onlyRevoke': 'هذا الحساب يملك سحب الأدوار فقط، لا منحها.'
   });
 })();

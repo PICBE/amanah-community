@@ -483,6 +483,37 @@
     'reports.replyTooShort': 'Balasan minimal 2 karakter.',
     'reports.loadFailed': 'Gagal memuat laporan: {{error}}',
     'reports.replyFailed': 'Gagal menyimpan: {{error}}',
-    'reports.detailFailed': 'Gagal memuat detail laporan: {{error}}'
+    'reports.detailFailed': 'Gagal memuat detail laporan: {{error}}',
+
+    // Panel «Staf Platform» (grant/revoke peran PLATFORM_*).
+    'pstaff.title': 'Staf Platform',
+    'pstaff.hint': 'Peran platform memberi akses ke panel pengelola. Memberi dan mencabut adalah izin terpisah, dan setiap perubahan dicatat di jejak audit beserta alasannya.',
+    'pstaff.grantTitle': 'Beri atau ubah peran',
+    'pstaff.emailLabel': 'Email akun',
+    'pstaff.emailPlaceholder': 'nama@contoh.id',
+    'pstaff.roleLabel': 'Peran',
+    'pstaff.chooseRole': 'Pilih peran…',
+    'pstaff.confirmLabel': 'Ketik ulang email akun',
+    'pstaff.confirmPlaceholder': 'nama@contoh.id',
+    'pstaff.reasonLabel': 'Alasan (minimal 10 karakter)',
+    'pstaff.submit': 'Simpan Peran',
+    'pstaff.refresh': 'Muat Ulang',
+    'pstaff.empty': 'Belum ada staf platform yang terdaftar.',
+    'pstaff.ownerCount': 'Pemilik platform: {{count}}',
+    'pstaff.rolePLATFORM_OWNER': 'Pemilik Platform',
+    'pstaff.rolePLATFORM_SUPPORT': 'Dukungan Platform',
+    'pstaff.rolePLATFORM_FINANCE': 'Keuangan Platform',
+    'pstaff.rolePLATFORM_AUDITOR': 'Auditor Platform',
+    'pstaff.grantedBy': 'diberikan oleh {{name}}',
+    'pstaff.since': 'sejak {{date}}',
+    'pstaff.self': 'akun ini',
+    'pstaff.revoke': 'Cabut Peran',
+    'pstaff.revokeAsk': 'Alasan mencabut peran {{role}} dari {{email}} (minimal 10 karakter):',
+    'pstaff.lastOwner': 'Pemilik platform terakhir tidak bisa dicabut.',
+    'pstaff.granted': 'Peran {{role}} diberikan kepada {{email}}.',
+    'pstaff.revoked': 'Peran {{role}} dicabut dari {{email}}.',
+    'pstaff.failed': 'Gagal: {{error}}',
+    'pstaff.noGrantRight': 'Akun ini tidak boleh memberi peran platform.',
+    'pstaff.onlyRevoke': 'Akun ini hanya boleh mencabut peran, bukan memberi.'
   });
 })();

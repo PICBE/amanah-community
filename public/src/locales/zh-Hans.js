@@ -483,6 +483,37 @@
     'reports.replyTooShort': '回复至少需要 2 个字符。',
     'reports.loadFailed': '加载报告失败：{{error}}',
     'reports.replyFailed': '保存失败：{{error}}',
-    'reports.detailFailed': '加载报告详情失败：{{error}}'
+    'reports.detailFailed': '加载报告详情失败：{{error}}',
+
+    // «平台员工»面板（授予/撤销 PLATFORM_* 角色）。
+    'pstaff.title': '平台员工',
+    'pstaff.hint': '平台角色可访问管理面板。授予和撤销是两项独立权限，每次变更都会连同原因记入审计记录。',
+    'pstaff.grantTitle': '授予或更改角色',
+    'pstaff.emailLabel': '账户邮箱',
+    'pstaff.emailPlaceholder': 'name@example.com',
+    'pstaff.roleLabel': '角色',
+    'pstaff.chooseRole': '选择角色…',
+    'pstaff.confirmLabel': '再次输入账户邮箱',
+    'pstaff.confirmPlaceholder': 'name@example.com',
+    'pstaff.reasonLabel': '原因（至少 10 个字符）',
+    'pstaff.submit': '保存角色',
+    'pstaff.refresh': '重新加载',
+    'pstaff.empty': '尚无已登记的平台员工。',
+    'pstaff.ownerCount': '平台所有者：{{count}}',
+    'pstaff.rolePLATFORM_OWNER': '平台所有者',
+    'pstaff.rolePLATFORM_SUPPORT': '平台支持',
+    'pstaff.rolePLATFORM_FINANCE': '平台财务',
+    'pstaff.rolePLATFORM_AUDITOR': '平台审计员',
+    'pstaff.grantedBy': '由 {{name}} 授予',
+    'pstaff.since': '自 {{date}}',
+    'pstaff.self': '本账户',
+    'pstaff.revoke': '撤销角色',
+    'pstaff.revokeAsk': '撤销 {{email}} 的 {{role}} 角色的原因（至少 10 个字符）：',
+    'pstaff.lastOwner': '最后一位平台所有者不能被撤销。',
+    'pstaff.granted': '已将 {{role}} 角色授予 {{email}}。',
+    'pstaff.revoked': '已撤销 {{email}} 的 {{role}} 角色。',
+    'pstaff.failed': '失败：{{error}}',
+    'pstaff.noGrantRight': '该账户无权授予平台角色。',
+    'pstaff.onlyRevoke': '该账户只能撤销角色，不能授予。'
   });
 })();

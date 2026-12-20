@@ -68,7 +68,18 @@ const state = {
   staffReports: [],
   staffReportsSummary: null,
   staffReportsFilters: { status: '', kind: '' },
-  staffReportsOpenId: null
+  staffReportsOpenId: null,
+  // Jawaban /platform/me disimpan di sini supaya satu sesi cukup sekali
+  // bertanya; panel laporan dan panel staf memakai objek yang sama.
+  platformMe: null,
+  // Panel «Staf Platform»: izin grant/revoke DITANYAKAN ke /platform/me,
+  // tidak ditebak dari nama peran. `platformRoles` datang dari server supaya
+  // formulir tidak pernah menawarkan peran yang akan ditolak.
+  canGrantStaff: false,
+  canRevokeStaff: false,
+  platformRoles: [],
+  platformStaffData: null,
+  platformStaffLoaded: false
 };
 
 // Elemen DOM
@@ -144,6 +155,19 @@ const reportsDetail = document.getElementById('reports-detail');
 const rpStatus = document.getElementById('rp-status');
 const rpKind = document.getElementById('rp-kind');
 const btnReportsRefresh = document.getElementById('btn-reports-refresh');
+// Panel «Staf Platform» (izin `platform:staff:grant` / `platform:staff:revoke`).
+const platformStaffPanel = document.getElementById('platform-staff-panel');
+const pstaffSummary = document.getElementById('pstaff-summary');
+const pstaffList = document.getElementById('pstaff-list');
+const pstaffGrantBox = document.getElementById('pstaff-grant-box');
+const pstaffGrantNote = document.getElementById('pstaff-grant-note');
+const pstaffGrantForm = document.getElementById('pstaff-grant-form');
+const pstaffEmail = document.getElementById('pstaff-email');
+const pstaffRole = document.getElementById('pstaff-role');
+const pstaffConfirm = document.getElementById('pstaff-confirm');
+const pstaffReason = document.getElementById('pstaff-reason');
+const pstaffStatus = document.getElementById('pstaff-status');
+const btnPstaffRefresh = document.getElementById('btn-pstaff-refresh');
 const platformForm = document.getElementById('platform-notif-form');
 const platformList = document.getElementById('platform-list');
 const pnRegion = document.getElementById('pn-region');
@@ -795,6 +819,15 @@ function logout() {
   state.orgAdminOrgId = null;
   state.orgAdminLoaded = false;
   state.orgAdminLoadPromise = null;
+  // Izin dan daftar staf platform juga milik sesi ini saja: dibuang supaya
+  // akun berikutnya di perangkat yang sama tidak mewarisi panel terbuka.
+  state.platformMe = null;
+  state.canGrantStaff = false;
+  state.canRevokeStaff = false;
+  state.platformRoles = [];
+  state.platformStaffData = null;
+  state.platformStaffLoaded = false;
+  if (platformStaffPanel) platformStaffPanel.classList.add('hidden');
   localStorage.removeItem('amanah_token');
   renderView();
 }
@@ -1387,6 +1420,9 @@ async function refreshNotifications(loadDeveloper = false) {
     // punya izin sendiri (`platform:reports`) dan gerbangnya ada di
     // initStaffReportsPanel().
     if (loadDeveloper) await initStaffReportsPanel();
+    // Panel staf platform juga punya izin sendiri (`platform:staff:grant` /
+    // `platform:staff:revoke`); gerbangnya di initPlatformStaffPanel().
+    if (loadDeveloper) await initPlatformStaffPanel();
   } catch (err) {
     if (isNetworkError(err)) {
       showOfflineNotice(true);
@@ -1804,6 +1840,28 @@ function renderReportsSummary(summary) {
 }
 
 /**
+ * `/platform/me` sekali per sesi, dipakai bersama oleh panel «Laporan
+ * Pengguna» dan «Staf Platform». Izin TIDAK bisa ditebak dari nama peran: satu
+ * permintaan, lalu masing-masing panel memutuskan sendiri.
+ *
+ * Hasilnya disimpan (`state.platformMe`) hanya bila server menjawab; kalau
+ * gagal, `null` dan `force` memaksa percobaan ulang.
+ */
+async function loadPlatformMe(force = false) {
+  if (!force && state.platformMe) return state.platformMe;
+  if (!state.token || !state.isPlatformStaff) {
+    state.platformMe = null;
+    return null;
+  }
+  try {
+    state.platformMe = await apiRequest('/platform/me');
+  } catch {
+    state.platformMe = null;
+  }
+  return state.platformMe;
+}
+
+/**
  * Pintu masuk panel «Laporan Pengguna». Izin `platform:reports` TIDAK bisa
  * ditebak dari nama peran atau dari izin notify/maintenance: ditanyakan ke
  * /platform/me sekali per sesi, lalu panel dimuat hanya bila memang berhak.
@@ -1814,18 +1872,264 @@ async function initStaffReportsPanel() {
     if (reportsPanel) reportsPanel.classList.add('hidden');
     return;
   }
-  try {
-    const me = await apiRequest('/platform/me');
-    state.canHandleReports = Boolean(me.canHandleReports);
-  } catch {
-    state.canHandleReports = false;
-  }
+  const me = await loadPlatformMe();
+  state.canHandleReports = Boolean(me && me.canHandleReports);
   if (!state.canHandleReports) {
     if (reportsPanel) reportsPanel.classList.add('hidden');
     return;
   }
   if (reportsPanel) reportsPanel.classList.remove('hidden');
   await loadStaffReports(true);
+}
+
+/** Label peran platform dari kamus bahasa aktif, dengan cadangan kode mentah. */
+function platformRoleLabel(code) {
+  if (!code) return '';
+  return t(`pstaff.role${code}`);
+}
+
+function setPstaffStatus(message, kind) {
+  if (!pstaffStatus) return;
+  if (!message) {
+    pstaffStatus.textContent = '';
+    pstaffStatus.className = 'panel-status hidden';
+    return;
+  }
+  pstaffStatus.textContent = message;
+  pstaffStatus.className = `panel-status ${kind || 'success'}`;
+}
+
+/**
+ * Pintu masuk panel «Staf Platform». Dua izin terpisah:
+ * `platform:staff:grant` (memberi) dan `platform:staff:revoke` (mencabut).
+ * Memegang salah satunya sudah cukup untuk MELIHAT daftar (sama dengan aturan
+ * server di GET /platform/staff), tetapi formulir memberi peran hanya muncul
+ * bila benar-benar boleh memberi.
+ */
+async function initPlatformStaffPanel() {
+  if (!platformStaffPanel) return;
+  if (!state.token || !state.isPlatformStaff) {
+    state.canGrantStaff = false;
+    state.canRevokeStaff = false;
+    platformStaffPanel.classList.add('hidden');
+    return;
+  }
+  const me = await loadPlatformMe();
+  state.canGrantStaff = Boolean(me && me.canGrantStaff);
+  state.canRevokeStaff = Boolean(me && me.canRevokeStaff);
+  state.platformRoles = Array.isArray(me && me.platformRoles) ? me.platformRoles : [];
+
+  const canList = Boolean(me && (me.canGrantStaff || me.canRevokeStaff));
+  if (!canList) {
+    platformStaffPanel.classList.add('hidden');
+    return;
+  }
+
+  platformStaffPanel.classList.remove('hidden');
+  renderPstaffRoleOptions();
+  // Kotak formulir hanya untuk yang boleh memberi; pemegang izin revoke saja
+  // tidak pernah melihat formulir yang pasti ditolak server, tetapi tetap
+  // mendapat penjelasan mengapa formulirnya tidak ada.
+  if (pstaffGrantBox) pstaffGrantBox.classList.remove('hidden');
+  if (pstaffGrantForm) pstaffGrantForm.classList.toggle('hidden', !state.canGrantStaff);
+  if (pstaffGrantNote) pstaffGrantNote.classList.toggle('hidden', state.canGrantStaff);
+  await loadPlatformStaff();
+}
+
+/** Isi <select> peran dari daftar server, sekali saja. */
+function renderPstaffRoleOptions() {
+  if (!pstaffRole) return;
+  const codes = state.platformRoles.length
+    ? state.platformRoles
+    : ['PLATFORM_OWNER', 'PLATFORM_SUPPORT', 'PLATFORM_FINANCE', 'PLATFORM_AUDITOR'];
+  const current = pstaffRole.value;
+  pstaffRole.innerHTML =
+    `<option value="">${escapeHtml(t('pstaff.chooseRole'))}</option>` +
+    codes
+      .map(
+        (code) =>
+          `<option value="${escapeAttr(code)}">${escapeHtml(platformRoleLabel(code))}</option>`
+      )
+      .join('');
+  if (current && codes.includes(current)) pstaffRole.value = current;
+}
+
+async function loadPlatformStaff(force = false) {
+  if (!state.token || !platformStaffPanel) return;
+  if (!force && state.platformStaffLoaded && state.platformStaffData) {
+    renderPlatformStaff();
+    return;
+  }
+  try {
+    const data = await apiRequest('/platform/staff');
+    state.platformStaffData = data;
+    state.platformStaffLoaded = true;
+    platformStaffPanel.classList.remove('hidden');
+    renderPlatformStaff();
+  } catch (err) {
+    if (err.status === 403) {
+      // Izin dicabut atau peran berubah: sembunyikan panel, jangan retry.
+      platformStaffPanel.classList.add('hidden');
+      state.canGrantStaff = false;
+      state.canRevokeStaff = false;
+      return;
+    }
+    console.warn('Panel staf platform tidak dimuat', err);
+    setPstaffStatus(t('pstaff.failed', { error: err.message }), 'error');
+  }
+}
+
+function renderPlatformStaff() {
+  const data = state.platformStaffData;
+  if (!pstaffList) return;
+
+  if (pstaffSummary) {
+    pstaffSummary.textContent = data
+      ? t('pstaff.ownerCount', { count: Number(data.ownerCount || 0) })
+      : '';
+    pstaffSummary.className = data ? 'pstaff-summary' : 'pstaff-summary hidden';
+  }
+
+  const staff = (data && data.staff) || [];
+  if (!staff.length) {
+    pstaffList.innerHTML = `<p class="text-muted small">${escapeHtml(t('pstaff.empty'))}</p>`;
+    return;
+  }
+
+  const myId = state.user ? state.user.id : null;
+  const ownerCount = Number((data && data.ownerCount) || 0);
+
+  // Pemberi peran diambil dari daftar yang sama (bukan permintaan tambahan).
+  const nameById = new Map(staff.map((s) => [s.userId, s.fullName || s.email || s.userId]));
+
+  pstaffList.innerHTML = staff
+    .map((s) => {
+      const isSelf = myId && s.userId === myId;
+      // Aturan server yang dicerminkan di sini (bukan pengganti): pemilik
+      // terakhir tidak bisa dicabut, dan siapa pun tidak bisa mencabut dirinya.
+      const isLastOwner = s.roleCode === 'PLATFORM_OWNER' && ownerCount <= 1;
+      const canRevoke = state.canRevokeStaff && !isSelf && !isLastOwner;
+      const giverName = s.grantedBy ? nameById.get(s.grantedBy) || s.grantedBy : null;
+      const meta = [
+        giverName ? t('pstaff.grantedBy', { name: giverName }) : null,
+        s.createdAt ? t('pstaff.since', { date: formatDate(s.createdAt) }) : null,
+        isSelf ? t('pstaff.self') : null
+      ]
+        .filter(Boolean)
+        .map((part) => escapeHtml(part))
+        .join(' &bull; ');
+
+      return `
+    <div class="platform-item">
+      <div class="notif-item-head">
+        <strong>${escapeHtml(s.fullName || s.email || s.userId)}</strong>
+        <span class="pstaff-role">${escapeHtml(platformRoleLabel(s.roleCode))}</span>
+      </div>
+      <p class="text-muted small">${escapeHtml(s.email || '')}</p>
+      <p class="text-muted small">${meta}</p>
+      ${
+        canRevoke
+          ? `<button type="button" class="btn btn-secondary btn-sm pstaff-revoke"
+               data-user="${escapeAttr(s.userId)}"
+               data-role="${escapeAttr(s.roleCode)}"
+               data-email="${escapeAttr(s.email || '')}">${escapeHtml(t('pstaff.revoke'))}</button>`
+          : isLastOwner
+            ? `<p class="text-muted small">${escapeHtml(t('pstaff.lastOwner'))}</p>`
+            : ''
+      }
+    </div>`;
+    })
+    .join('');
+
+  pstaffList.querySelectorAll('.pstaff-revoke').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      revokePlatformRole(btn.dataset.user, btn.dataset.role, btn.dataset.email)
+    );
+  });
+}
+
+/** Cabut peran: alasan diminta lebih dulu, karena server menolak tanpa itu. */
+async function revokePlatformRole(userId, roleCode, email) {
+  if (!userId || !roleCode) return;
+  const reason = window.prompt(
+    t('pstaff.revokeAsk', { role: platformRoleLabel(roleCode), email: email || userId }),
+    ''
+  );
+  if (reason === null) return;
+  const trimmed = reason.trim();
+  if (trimmed.length < 10) {
+    setPstaffStatus(t('pstaff.failed', { error: t('pstaff.reasonLabel') }), 'error');
+    return;
+  }
+  try {
+    await apiRequest(`/platform/staff/${encodeURIComponent(userId)}`, 'DELETE', {
+      roleCode,
+      reason: trimmed
+    });
+    setPstaffStatus(
+      t('pstaff.revoked', { role: platformRoleLabel(roleCode), email: email || userId }),
+      'success'
+    );
+    state.platformStaffLoaded = false;
+    await loadPlatformStaff(true);
+  } catch (err) {
+    if (err.status === 403) {
+      state.canRevokeStaff = false;
+      setPstaffStatus(t('pstaff.failed', { error: err.message }), 'error');
+      return;
+    }
+    setPstaffStatus(t('pstaff.failed', { error: err.message }), 'error');
+  }
+}
+
+/**
+ * Beri atau ubah peran. Alurnya meniru aturan server, bukan menggantikannya:
+ * server tetap memeriksa izin, kecocokan `confirmEmail`, panjang `reason`, dan
+ * larangan memberi peran kepada diri sendiri. Di sini hanya dicegah agar
+ * pengguna tidak mengirim formulir yang pasti ditolak.
+ */
+async function submitPlatformGrant(event) {
+  if (event) event.preventDefault();
+  if (!state.canGrantStaff) {
+    setPstaffStatus(t('pstaff.onlyRevoke'), 'error');
+    return;
+  }
+  const email = (pstaffEmail && pstaffEmail.value ? pstaffEmail.value : '').trim();
+  const confirmEmail = (pstaffConfirm && pstaffConfirm.value ? pstaffConfirm.value : '').trim();
+  const roleCode = pstaffRole ? pstaffRole.value : '';
+  const reason = (pstaffReason && pstaffReason.value ? pstaffReason.value : '').trim();
+
+  if (!email || !roleCode) {
+    setPstaffStatus(t('pstaff.failed', { error: t('pstaff.chooseRole') }), 'error');
+    return;
+  }
+  if (email.toLowerCase() !== confirmEmail.toLowerCase()) {
+    setPstaffStatus(t('pstaff.failed', { error: t('pstaff.confirmLabel') }), 'error');
+    return;
+  }
+  if (reason.length < 10) {
+    setPstaffStatus(t('pstaff.failed', { error: t('pstaff.reasonLabel') }), 'error');
+    return;
+  }
+
+  try {
+    // `userId` tidak diketik manusia: dicari lewat email ke endpoint khusus,
+    // yang hanya mengembalikan id/nama/peran — bukan hash atau token.
+    const found = await apiRequest(`/platform/staff/search?email=${encodeURIComponent(email)}`);
+    await apiRequest('/platform/staff', 'POST', {
+      userId: found.userId,
+      roleCode,
+      confirmEmail,
+      reason
+    });
+    setPstaffStatus(t('pstaff.granted', { role: platformRoleLabel(roleCode), email }), 'success');
+    if (pstaffGrantForm) pstaffGrantForm.reset();
+    renderPstaffRoleOptions();
+    state.platformStaffLoaded = false;
+    await loadPlatformStaff(true);
+  } catch (err) {
+    setPstaffStatus(t('pstaff.failed', { error: err.message }), 'error');
+  }
 }
 
 async function loadStaffReports(force = false) {
@@ -2574,6 +2878,20 @@ if (rpKind) {
   rpKind.addEventListener('change', () => {
     state.staffReportsFilters.kind = rpKind.value;
     loadStaffReports(true);
+  });
+}
+
+// Staf Platform: formulir memberi peran dan tombol muat ulang. Panelnya
+// sendiri dibuka dari initPlatformStaffPanel() setelah izin diketahui.
+if (pstaffGrantForm) {
+  pstaffGrantForm.addEventListener('submit', submitPlatformGrant);
+}
+if (btnPstaffRefresh) {
+  btnPstaffRefresh.addEventListener('click', async () => {
+    setPstaffStatus('', null);
+    // Segarkan izin juga: peran bisa saja baru dicabut dari akun ini.
+    state.platformMe = null;
+    await initPlatformStaffPanel();
   });
 }
 

@@ -483,6 +483,37 @@
     'reports.replyTooShort': 'A reply needs at least 2 characters.',
     'reports.loadFailed': 'Could not load reports: {{error}}',
     'reports.replyFailed': 'Could not save: {{error}}',
-    'reports.detailFailed': 'Could not load report details: {{error}}'
+    'reports.detailFailed': 'Could not load report details: {{error}}',
+
+    // «Platform Staff» panel (grant/revoke PLATFORM_* roles).
+    'pstaff.title': 'Platform Staff',
+    'pstaff.hint': 'A platform role grants access to the admin panels. Granting and revoking are separate permissions, and every change is recorded in the audit trail together with its reason.',
+    'pstaff.grantTitle': 'Grant or change a role',
+    'pstaff.emailLabel': 'Account email',
+    'pstaff.emailPlaceholder': 'name@example.com',
+    'pstaff.roleLabel': 'Role',
+    'pstaff.chooseRole': 'Choose a role…',
+    'pstaff.confirmLabel': 'Retype the account email',
+    'pstaff.confirmPlaceholder': 'name@example.com',
+    'pstaff.reasonLabel': 'Reason (at least 10 characters)',
+    'pstaff.submit': 'Save Role',
+    'pstaff.refresh': 'Reload',
+    'pstaff.empty': 'No platform staff registered yet.',
+    'pstaff.ownerCount': 'Platform owners: {{count}}',
+    'pstaff.rolePLATFORM_OWNER': 'Platform Owner',
+    'pstaff.rolePLATFORM_SUPPORT': 'Platform Support',
+    'pstaff.rolePLATFORM_FINANCE': 'Platform Finance',
+    'pstaff.rolePLATFORM_AUDITOR': 'Platform Auditor',
+    'pstaff.grantedBy': 'granted by {{name}}',
+    'pstaff.since': 'since {{date}}',
+    'pstaff.self': 'this account',
+    'pstaff.revoke': 'Revoke Role',
+    'pstaff.revokeAsk': 'Reason for revoking {{role}} from {{email}} (at least 10 characters):',
+    'pstaff.lastOwner': 'The last platform owner cannot be revoked.',
+    'pstaff.granted': 'Role {{role}} granted to {{email}}.',
+    'pstaff.revoked': 'Role {{role}} revoked from {{email}}.',
+    'pstaff.failed': 'Failed: {{error}}',
+    'pstaff.noGrantRight': 'This account may not grant platform roles.',
+    'pstaff.onlyRevoke': 'This account may only revoke roles, not grant them.'
   });
 })();

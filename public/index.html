@@ -649,6 +649,69 @@
           <div id="reports-list" class="platform-list"></div>
           <div id="reports-detail" class="reports-detail hidden"></div>
         </div>
+
+        <!-- Panel "Staf Platform" (grant/revoke peran PLATFORM_*).
+             Dua izin terpisah: `platform:staff:grant` untuk memberi,
+             `platform:staff:revoke` untuk mencabut. Panel hanya tampil bila
+             akun memegang salah satunya; server memeriksanya ulang di setiap
+             permintaan. Formulir memberi peran sengaja meminta email akun
+             diketik ulang sebagai konfirmasi (sama dengan aturan server:
+             `confirmEmail` harus cocok). -->
+        <div id="platform-staff-panel" class="platform-panel hidden">
+          <h3 data-i18n="pstaff.title">Staf Platform</h3>
+          <p class="text-muted small" data-i18n="pstaff.hint">
+            Peran platform memberi akses ke panel pengelola. Memberi dan mencabut
+            adalah izin terpisah, dan setiap perubahan dicatat di jejak audit
+            beserta alasannya.
+          </p>
+
+          <div id="pstaff-summary" class="pstaff-summary hidden"></div>
+
+          <div id="pstaff-list" class="platform-list"></div>
+
+          <div id="pstaff-grant-box" class="pstaff-box hidden">
+            <h4 data-i18n="pstaff.grantTitle">Beri atau ubah peran</h4>
+            <!-- Pemegang izin `platform:staff:revoke` saja melihat penjelasan
+                 ini, bukan formulir yang pasti ditolak server. -->
+            <p id="pstaff-grant-note" class="text-muted small hidden" data-i18n="pstaff.noGrantRight">
+              Akun ini tidak boleh memberi peran platform.
+            </p>
+            <form id="pstaff-grant-form" class="pstaff-grant-form" autocomplete="off">
+              <div class="pstaff-half">
+                <label for="pstaff-email" data-i18n="pstaff.emailLabel">Email akun</label>
+                <input id="pstaff-email" type="email" required
+                       data-i18n-placeholder="pstaff.emailPlaceholder"
+                       placeholder="nama@contoh.id">
+              </div>
+
+              <div class="pstaff-half">
+                <label for="pstaff-role" data-i18n="pstaff.roleLabel">Peran</label>
+                <select id="pstaff-role" required>
+                  <option value="" data-i18n="pstaff.chooseRole">Pilih peran…</option>
+                </select>
+              </div>
+
+              <div class="pstaff-full">
+                <label for="pstaff-confirm" data-i18n="pstaff.confirmLabel">Ketik ulang email akun</label>
+                <input id="pstaff-confirm" type="email" required
+                       data-i18n-placeholder="pstaff.confirmPlaceholder"
+                       placeholder="nama@contoh.id">
+              </div>
+
+              <div class="pstaff-full">
+                <label for="pstaff-reason" data-i18n="pstaff.reasonLabel">Alasan (minimal 10 karakter)</label>
+                <textarea id="pstaff-reason" rows="2" required minlength="10" maxlength="500"></textarea>
+              </div>
+
+              <div class="pstaff-actions pstaff-full">
+                <button type="submit" class="btn btn-primary btn-sm" data-i18n="pstaff.submit">Simpan Peran</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="pstaff-status" class="panel-status hidden" role="status" aria-live="polite"></div>
+          <button id="btn-pstaff-refresh" type="button" class="btn btn-ghost btn-sm" data-i18n="pstaff.refresh">Muat Ulang</button>
+        </div>
       </section>
     </main>
 
