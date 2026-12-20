@@ -18,6 +18,7 @@
     "test:e2e:konteks": "node tests/e2e/pemilih-konteks.mjs"
   },
   "devDependencies": {
+    "puppeteer-core": "^26.3.0",
     "wrangler": "^4.42.0"
   }
 }
