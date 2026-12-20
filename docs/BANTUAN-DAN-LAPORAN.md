@@ -89,3 +89,35 @@ Format `AC-<tahun>-<nnnn>`, contoh `AC-2026-0001`.
 
 Batas kiriman: `REPORT_RATE_LIMIT_PER_HOUR` (10) laporan per jam **per akun**,
 bukan per IP, karena satu kantor memakai satu IP bersama.
+
+## Kontak pelapor (opsional)
+
+Migrasi `0018_support_contact.sql` menambah dua kolom: `contact_phone` dan
+`contact_email`. Keduanya **boleh kosong** dan hanya diisi kalau pelapor ingin
+dihubungi. Staf membalas lewat tanggapan di aplikasi; kontak adalah jalur
+tambahan, bukan pengganti.
+
+| Isian | Diterima | Ditolak (400) |
+| --- | --- | --- |
+| `contactPhone` | `+6281234567890`, `+62 812-3456-7890`, `006281234567890`, `(+62) 812.3456.7890` | `081234567890` (tanpa kode negara), `telepon saya`, `+0123456` |
+| `contactEmail` | `nama@contoh.com` (huruf besar/kecil dipertahankan) | `bukan-email`, `a@b`, lebih dari 254 karakter |
+
+- **E.164 di server, bukan di layar.** `normalizePhoneE164()` membuang spasi,
+  titik, tanda hubung, dan tanda kurung; awalan `00` menjadi `+`. Nomor yang
+  tidak berawalan kode negara **ditolak dengan 400**, tidak ditebak: menebak
+  kode negara bisa menyimpan nomor orang lain.
+- **Privat.** `toPublic()` — jalur pelapor — tidak pernah memilih kedua kolom,
+  jadi pelapor tidak melihat kontaknya sendiri lewat API, apalagi kontak orang
+  lain. Hanya `getForStaff()` (izin `platform:reports`) yang mengembalikannya
+  sebagai `report.contact = { email, phone, whatsappUrl }`.
+- **`whatsappUrl` lahir dari validasi, bukan dari teks mentah.** Nilainya
+  `null` bila nomor tidak sah, sehingga layar menampilkan nomor sebagai teks
+  biasa tanpa tautan. Nomor yang sudah E.164 dirakit menjadi
+  `https://wa.me/<digit tanpa +>`; tidak ada URL yang diambil dari isian.
+  Tautan email memakai `mailto:` dengan subjek nomor tiket
+  (`AC-2026-0007`) supaya staf yang membalas tidak kehilangan konteks.
+- **Tidak ikut ke mana-mana.** Kontak tidak masuk notifikasi push, tidak masuk
+  `techContext`, dan tidak ikut export backup (`support_reports` memang tidak
+  ada di `EXPORT_TABLES`). Tidak ada indeks pada kedua kolom: tidak ada
+  pencarian berdasarkan nomor, dan indeks hanya akan menambah salinan data
+  pribadi tanpa manfaat.
