@@ -104,6 +104,7 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 
 - [`docs/identitas-proyek.md`](docs/identitas-proyek.md) — teks identitas resmi dalam empat bahasa
 - [`docs/dukungan-bahasa.md`](docs/dukungan-bahasa.md) — cara kerja i18n dan cara memverifikasinya
+- [`docs/BANTUAN-DAN-LAPORAN.md`](docs/BANTUAN-DAN-LAPORAN.md) — modul Bantuan & Masukan: alur laporan, status, nomor tiket, dan kode error
 - [`docs/white-paper/white-paper-v1.0-rekonstruksi.md`](docs/white-paper/white-paper-v1.0-rekonstruksi.md) — White Paper Edisi 1.0, direkonstruksi dari PDF dengan status implementasi per bagian
 - [`docs/deployment/domain-plan.md`](docs/deployment/domain-plan.md) — rencana domain tanpa deployment
 - [`docs/security/sesi-dan-token.md`](docs/security/sesi-dan-token.md) — mekanisme sesi yang benar-benar ada

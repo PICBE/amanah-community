@@ -22,6 +22,7 @@ const BERKAS = [
   'panel-jenis-lembaga.mjs',
   'panel-pemeliharaan.mjs',
   'panel-pengelola-organisasi.mjs',
+  'laporan-pengguna.mjs',
   'backup-restore.mjs'
 ];
 
