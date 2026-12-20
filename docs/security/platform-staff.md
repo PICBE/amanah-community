@@ -89,6 +89,55 @@ jejaknya tidak bisa hilang karena kegagalan di tengah jalan.
 tanpa header itu. Nilainya dipotong (64 dan 300 karakter) agar satu baris tidak
 bisa dipakai menyimpan isi besar.
 
+## Owner pertama (bootstrap manual, tanpa endpoint)
+
+Rute `POST /api/platform/staff` hanya bisa dipanggil staf platform yang sudah
+ada. Saat `platform_staff` kosong tidak ada satu akun pun yang memegang
+`platform:staff:grant`, jadi owner pertama **tidak mungkin** lahir lewat API.
+Ini diselesaikan di luar HTTP, secara manual, oleh pemilik infrastruktur.
+
+- Modul: `src/modules/platform/platformStaffBootstrap.js`
+- CLI: `scripts/bootstrap-owner.mjs` (`npm run bootstrap:owner -- ...`)
+- **Tidak ada rute HTTP** yang memanggil keduanya (dijaga oleh uji).
+
+Aturan yang berlaku:
+
+1. Hanya berjalan bila belum ada `PLATFORM_OWNER` sama sekali. Dua lapis:
+   pemeriksaan awal (pesan jelas) + penjaga `WHERE NOT EXISTS` di dalam
+   `INSERT`, sehingga dua proses bersamaan tidak menghasilkan dua owner pertama.
+2. Email target harus diketik ulang persis (`--confirm`, atau interaktif).
+3. Audit ditulis dengan penanda bootstrap yang membedakannya dari grant biasa:
+   `action = 'BOOTSTRAP_FIRST_OWNER'`, `actor_user_id` NULL,
+   `actor_name = 'bootstrap'`, `actor_role = 'BOOTSTRAP'`; baris
+   `platform_staff`-nya juga `granted_by` NULL.
+4. Menolak jalan bila `HEFESTO_TARGET_ENV` bukan `production`, dan menolak
+   bila `CI=true`.
+5. Tidak membaca/menulis/mencetak kata sandi, hash, atau token.
+
+Database lokal:
+
+```bash
+HEFESTO_TARGET_ENV=production npm run bootstrap:owner -- \
+  --db .local/dev.sqlite --email pemilik@contoh.id \
+  --reason "pemilik infrastruktur awal" --confirm pemilik@contoh.id
+```
+
+D1 produksi (closing the loop, tetap manual):
+
+```bash
+HEFESTO_TARGET_ENV=production npm run bootstrap:owner -- \
+  --sql --email pemilik@contoh.id --reason "pemilik infrastruktur awal" > bootstrap.sql
+npx wrangler d1 execute <nama-db> --remote --file bootstrap.sql
+```
+
+`--sql` tidak menulis apa pun; ia hanya mencetak pernyataan yang sama
+(pengaman owner + audit bertanda bootstrap) untuk dijalankan lewat wrangler.
+
+**Catatan audit `.local/dev.sqlite`:** semua baris `platform_staff` di sana
+berasal dari uji E2E/integrasi dan sonda migrasi (`granted_by` NULL semua).
+Itu bukan bukti seeder pernah dijalankan: tidak ada satu pun baris
+`BOOTSTRAP_FIRST_OWNER` di database itu.
+
 ## Yang belum ada (sengaja)
 
 - **Tidak ada TOTP / 2FA** untuk balapan wewenang. `confirmEmail` hanya bukti
