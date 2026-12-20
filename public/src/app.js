@@ -201,9 +201,41 @@ async function apiRequest(endpoint, method = 'GET', body = null) {
   if (!res.ok || !json.success) {
     const err = new Error(json.error || t('err.generic'));
     err.status = res.status;
+    // `code` dan `retryAfterSeconds` diteruskan apa adanya: pemanggil butuh
+    // keduanya untuk memilih pesan dalam bahasa aktif dan menghitung sisa
+    // waktu tunggu. Tanpa ini, jawaban 429 hanya bisa ditampilkan sebagai
+    // teks server berbahasa Indonesia di semua bahasa antarmuka.
+    err.code = json.code;
+    err.retryAfterSeconds = json.retryAfterSeconds;
     throw err;
   }
   return json.data;
+}
+
+/**
+ * Susun pesan untuk percobaan login yang ditahan server (HTTP 429).
+ *
+ * Umumnya pesan diambil dari kamus bahasa aktif lewat `code`. Kalau `code`
+ * tidak dikenal (server lama, atau pembatas dari sumber lain), dipakai teks
+ * server — lebih baik menampilkan kalimat yang benar dalam bahasa yang salah
+ * daripada "Terjadi kesalahan sistem" yang menyembunyikan sebabnya.
+ *
+ * Sisa waktu dibulatkan ke atas dalam menit supaya pengguna tidak menunggu
+ * kurang dari yang dijanjikan; di bawah satu menit disebut "kurang dari
+ * semenit" agar tidak muncul "0 menit".
+ */
+function pesanTerlaluBanyakPercobaan(err) {
+  if (err?.code !== 'TOO_MANY_ATTEMPTS') return err?.message || t('err.generic');
+
+  const detik = Number(err.retryAfterSeconds) || 0;
+  const dasar = t('err.tooManyAttempts');
+  if (!(detik > 0)) return dasar;
+
+  // Dibulatkan ke ATAS, minimal 1 menit: menampilkan "0 menit" atau menunggu
+  // kurang dari yang dijanjikan sama-sama membuat pengguna mencoba lagi
+  // terlalu cepat dan menerima 429 berikutnya.
+  const menit = Math.max(1, Math.ceil(detik / 60));
+  return `${dasar} ${t('err.tooManyAttemptsWait', { menit })}`;
 }
 
 /**
@@ -762,7 +794,10 @@ loginForm.addEventListener('submit', async (e) => {
     state.user = res.user;
     await loadProfile();
   } catch (err) {
-    alert(err.message);
+    // 429 (pembatas percobaan) mendapat kalimat yang menjelaskan sebab dan
+    // sisa waktu tunggu, dalam bahasa antarmuka yang aktif. Galat lain tetap
+    // memakai pesan server apa adanya.
+    alert(err.status === 429 ? pesanTerlaluBanyakPercobaan(err) : err.message);
   }
 });
 

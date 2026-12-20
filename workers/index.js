@@ -1353,8 +1353,7 @@ async function handleApiRequest(request, env, url, ctx) {
     // pesan asli, stack, SQL, dan nama tabel tidak pernah keluar ke klien.
     // ID yang sama ditulis ke log supaya developer bisa mencocokkannya.
     const status = err.status;
-    if (!status) {
-      const eventId = `ERR-${generateId('').slice(-8).toUpperCase()}`;
+    if (!status) {      const eventId = `ERR-${generateId('').slice(-8).toUpperCase()}`;
       console.error(`[${eventId}] Kesalahan server tak terduga:`, err && err.message ? err.message : err);
       return jsonResponse(
         {
@@ -1364,6 +1363,23 @@ async function handleApiRequest(request, env, url, ctx) {
         },
         500,
         baseHeaders
+      );
+    }
+    // 429 (pembatas percobaan login) membawa `retryAfterSeconds` dan `code`.
+    // Header `Retry-After` berguna untuk klien yang sopan; `code` membuat
+    // antarmuka bisa memilih pesan dalam bahasanya sendiri tanpa membaca
+    // teks server. Pesannya sengaja sama untuk semua identifier (lihat
+    // TOO_MANY_ATTEMPTS_MESSAGE).
+    if (err.retryAfterSeconds) {
+      return jsonResponse(
+        {
+          success: false,
+          error: err.message,
+          code: err.code || 'TOO_MANY_ATTEMPTS',
+          retryAfterSeconds: err.retryAfterSeconds
+        },
+        status,
+        { ...baseHeaders, 'Retry-After': String(err.retryAfterSeconds) }
       );
     }
     return jsonResponse({ success: false, error: err.message }, status, baseHeaders);

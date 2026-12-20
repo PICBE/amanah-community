@@ -337,6 +337,8 @@
 
     /* ---------- 状态与错误消息 ---------- */
     'err.generic': '发生系统错误',
+    'err.tooManyAttempts': '登录尝试次数过多。此账号与设备已被暂时限制。',
+    'err.tooManyAttemptsWait': '请在 {{menit}} 分钟后重试。',
     'msg.registerSuccess': '注册成功！请登录。',
     'msg.unitCreated': '单位创建成功！',
     'msg.passwordChanged': '密码已更新。仍在使用旧密码的其他设备已被退出登录。',

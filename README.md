@@ -109,6 +109,7 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 - [`docs/deployment/domain-plan.md`](docs/deployment/domain-plan.md) — rencana domain tanpa deployment
 - [`docs/security/sesi-dan-token.md`](docs/security/sesi-dan-token.md) — mekanisme sesi yang benar-benar ada
 - [`docs/security/lupa-password.md`](docs/security/lupa-password.md) — rancangan pemulihan kata sandi yang **belum** dibuat, beserta prasyaratnya
+- [`docs/security/pembatas-percobaan-login.md`](docs/security/pembatas-percobaan-login.md) — pembatas percobaan login: batas, jeda bertingkat, dua kunci (identifier + IP), dan apa yang sengaja tidak dilakukan
 - [`docs/oss/claude-for-oss.md`](docs/oss/claude-for-oss.md) — bahan pendaftaran program, terverifikasi
 - [`docs/decisions/0001-arsitektur-dan-stack.md`](docs/decisions/0001-arsitektur-dan-stack.md) — ADR arsitektur
 - [`docs/decisions/0002-peran-organisasi.md`](docs/decisions/0002-peran-organisasi.md) — ADR peran tingkat organisasi (`organization_memberships`), **masih usulan**; aturan backfill dan `PRAGMA foreign_keys` belum diputuskan
