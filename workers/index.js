@@ -1,4 +1,5 @@
 import { AuthService } from '../src/modules/auth/authService.js';
+import { LoginAttemptService } from '../src/modules/auth/loginAttemptService.js';
 import { OrgService } from '../src/modules/orgs/orgService.js';
 import { RbacService } from '../src/modules/rbac/rbacService.js';
 import { PlatformNotificationService, NOTIFY_PERMISSION, MAINTENANCE_PERMISSION } from '../src/modules/notifications/platformNotificationService.js';
@@ -90,6 +91,35 @@ export default {
     return new Response('Amanah Community Worker API Running', {
       headers: { 'Content-Type': 'text/plain; charset=utf-8' }
     });
+  },
+
+  /**
+   * Cron Trigger (`wrangler.jsonc` → `triggers.crons`, sekali sehari).
+   *
+   * Tugasnya satu: membuang baris `login_attempts` yang sudah lewat
+   * `expires_at`. Tanpa ini pembersihan hanya terjadi saat ada orang mencoba
+   * login, dan pada deployment yang sepi tabelnya tetap menyimpan petunjuk
+   * identifier (`b***@contoh.id`) jauh lebih lama daripada yang perlu.
+   *
+   * `cleanup()` menelan galatnya sendiri (mengembalikan 0 kalau kueri gagal),
+   * jadi cron tidak pernah jatuh hanya karena tabelnya belum ada.
+   */
+  async scheduled(event, env, ctx) {
+    if (!env.DB) return;
+    const attempts = new LoginAttemptService(env.DB, { env });
+    // Hora del evento, no `Date.now()`: en producción coinciden, pero así el
+    // trabajo es determinista (y se puede probar) cuando el cron llega tarde.
+    const removed = attempts.cleanup(
+      event && Number.isFinite(event.scheduledTime) ? event.scheduledTime : undefined
+    );
+    if (typeof console !== 'undefined' && console.log) {
+      console.log(
+        `[cron] pembersihan login_attempts: ${removed} baris kedaluwarsa dibuang (${new Date(
+          event && event.scheduledTime ? event.scheduledTime : Date.now()
+        ).toISOString()})`
+      );
+    }
+    return removed;
   }
 };
 
@@ -1336,7 +1366,12 @@ async function handleApiRequest(request, env, url, ctx) {
         const result = await importBackup(
           payload, password, db, session.sessionId, mode, {
             organizationId: context.organizationId,
-            organizationName: context.organization?.organization_name || null
+            organizationName: context.organization?.organization_name || null,
+            // Identitas pemulih berasal dari sesi yang sudah lolos RBAC, bukan
+            // dari body/isian. Dipakai validasi kepemilikan: peran ORG_OWNER di
+            // file hanya boleh diberikan kepada dirinya atau pengelola yang
+            // sudah ada, tidak kepada akun sembarang di dalam file.
+            actorUserId: session.user.id
           }
         );
         return jsonResponse({ success: true, data: result }, 200, baseHeaders);

@@ -9,6 +9,8 @@ import {
   DEFAULT_LOGIN_MAX_ATTEMPTS,
   resolveLoginMaxAttempts,
   resolveLoginWindowMinutes,
+  resolveLoginRetentionHours,
+  DEFAULT_LOGIN_RETENTION_HOURS,
   maskIdentifier,
   maskIp
 } from '../../src/modules/auth/loginAttemptService.js';
@@ -268,6 +270,46 @@ describe('pembatas percobaan login — env', () => {
     assert.equal(resolveLoginWindowMinutes({ LOGIN_WINDOW_MINUTES: '5' }), 5);
     assert.equal(resolveLoginWindowMinutes({}), 15);
     assert.equal(resolveLoginWindowMinutes({ LOGIN_WINDOW_MINUTES: '999999' }), 1440);
+  });
+
+  it('retensi dibaca dari env dan tidak boleh melewati batas atas', () => {
+    assert.equal(resolveLoginRetentionHours({ LOGIN_ATTEMPT_RETENTION_HOURS: '48' }), 48);
+    assert.equal(resolveLoginRetentionHours({}), DEFAULT_LOGIN_RETENTION_HOURS);
+    assert.equal(resolveLoginRetentionHours({ LOGIN_ATTEMPT_RETENTION_HOURS: '9999999' }), 24 * 7);
+    for (const buruk of ['', '  ', 'abc', 0, -5, NaN, null, undefined]) {
+      assert.equal(
+        resolveLoginRetentionHours({ LOGIN_ATTEMPT_RETENTION_HOURS: buruk }),
+        DEFAULT_LOGIN_RETENTION_HOURS
+      );
+    }
+
+    // Retensi kecil tidak boleh membuat penghitung terbuang sebelum jedanya habis.
+    const pendek = new LoginAttemptService(db, { env: { LOGIN_ATTEMPT_RETENTION_HOURS: '1' }, now: () => jam });
+    assert.equal(pendek.retentionHours, 1);
+    const panjang = new LoginAttemptService(db, { env: { LOGIN_ATTEMPT_RETENTION_HOURS: '48' }, now: () => jam });
+    assert.equal(panjang.retentionHours, 48);
+  });
+
+  it('retensi dari env benar-benar menggeser kapan baris dibuang', async () => {
+    // Retensi dipakai saat baris DITULIS, jadi yang menentukan adalah env milik
+    // service yang mencatat percobaan, bukan milik pemanggil cleanup.
+    const ketat = new AuthService(db, {
+      env: { LOGIN_ATTEMPT_RETENTION_HOURS: '1' },
+      now: () => jam
+    });
+    await ketat.register({ email: 'retensi@contoh.id', password: KATA_SANDI, fullName: 'retensi' });
+    await assert.rejects(
+      () => ketat.login({ identifier: 'retensi@contoh.id', password: 'kataSandiSalah', ipAddress: '203.0.113.9' }),
+      (err) => err.status === 401
+    );
+
+    const pembersih = new LoginAttemptService(db, { env: {}, now: () => jam });
+    assert.equal(pembersih.cleanup(jam + 30 * MENIT), 0, 'masih di dalam jendela: jangan dibuang');
+    assert.ok(pembersih.cleanup(jam + 90 * MENIT) > 0, 'jendela + retensi 1 jam sudah lewat: buang');
+
+    // Dengan retensi bawaan 24 jam, titik yang sama belum boleh dibuang.
+    await loginGagal('retensi2@contoh.id');
+    assert.equal(pembersih.cleanup(jam + 90 * MENIT), 0, 'retensi bawaan masih menyimpan baris');
   });
 
   it('env mengubah batas yang benar-benar dipakai service', async () => {

@@ -41,8 +41,24 @@ export const DEFAULT_MAX_BLOCK_MINUTES = 60;
 const MAX_ATTEMPTS_CAP = 50;
 const MAX_WINDOW_MINUTES_CAP = 1440;
 
-/** Baris dipertahankan setelah tidak berlaku, untuk keperluan pemeriksaan. */
-const ATTEMPT_RETENTION_HOURS = 24;
+/**
+ * Retensi bawaan: berapa lama baris disimpan SETELAH tidak berlaku lagi.
+ *
+ * `expires_at` adalah jendela/jeda terakhir ditambah angka ini, jadi umur
+ * maksimum satu baris adalah `LOGIN_WINDOW_MINUTES` (atau `blocked_until`) +
+ * retensi. Dengan bawaan 15 menit + 24 jam, baris terpanjang hidup sekitar satu
+ * hari. Setelah itu baris dibuang, karena `key_hint` masih memuat sebagian data
+ * pribadi (`b***@contoh.id`, `203.0.x.x`) dan tidak ada gunanya menyimpannya
+ * lebih lama daripada masa berlaku jeda.
+ *
+ * Baris yang masih berlaku SELALU disimpan, apa pun nilai retensinya: kalau
+ * retensi di bawah jendela, `expires_at` tetap dihitung dari ujung jendela, jadi
+ * penghitung tidak pernah terhapus sebelum jedanya habis.
+ */
+export const DEFAULT_LOGIN_RETENTION_HOURS = 24;
+
+/** Batas atas retensi (hari) supaya salah tulis env tidak menyimpan PII selamanya. */
+const MAX_RETENTION_HOURS_CAP = 24 * 7;
 
 /** Jarak minimal antar pembersihan baris kedaluwarsa. */
 const CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
@@ -83,6 +99,17 @@ export function resolveLoginMaxAttempts(env) {
  */
 export function resolveLoginWindowMinutes(env) {
   return resolvePositiveInt(env && env.LOGIN_WINDOW_MINUTES, DEFAULT_LOGIN_WINDOW_MINUTES, MAX_WINDOW_MINUTES_CAP);
+}
+
+/**
+ * Ubah `LOGIN_ATTEMPT_RETENTION_HOURS` menjadi retensi yang masuk akal.
+ *
+ * Nilai ini hanya memperpanjang umur baris SETELAH jedanya berakhir; ia tidak
+ * pernah memendekkan masa berlaku jeda. Karena itu nilai kecil pun tidak
+ * berbahaya, dan nilai aneh cukup jatuh ke bawaan.
+ */
+export function resolveLoginRetentionHours(env) {
+  return resolvePositiveInt(env && env.LOGIN_ATTEMPT_RETENTION_HOURS, DEFAULT_LOGIN_RETENTION_HOURS, MAX_RETENTION_HOURS_CAP);
 }
 
 function resolvePositiveInt(raw, fallback, cap) {
@@ -154,6 +181,7 @@ export class LoginAttemptService {
     this.db = db;
     this.maxAttempts = resolveLoginMaxAttempts(env);
     this.windowMinutes = resolveLoginWindowMinutes(env);
+    this.retentionHours = resolveLoginRetentionHours(env);
     this.maxBlockMinutes = DEFAULT_MAX_BLOCK_MINUTES;
     this.clock = typeof now === 'function' ? now : () => Date.now();
     this.lastCleanupAt = 0;
@@ -278,8 +306,11 @@ export class LoginAttemptService {
       lockoutLevel += 1;
     }
 
+    // Masa berlaku baris = ujung paling akhir antara jeda dan jendela, ditambah
+    // retensi. Ujung jendela SELALU ikut dihitung, jadi retensi sekecil apa pun
+    // tidak bisa menghapus penghitung yang masih dipakai.
     const expiresMs =
-      Math.max(blockedUntilMs || 0, windowStartedMs + windowMs) + ATTEMPT_RETENTION_HOURS * 60 * 60 * 1000;
+      Math.max(blockedUntilMs || 0, windowStartedMs + windowMs) + this.retentionHours * 60 * 60 * 1000;
 
     const values = [
       key.type,

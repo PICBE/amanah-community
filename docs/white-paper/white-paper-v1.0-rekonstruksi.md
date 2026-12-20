@@ -114,6 +114,7 @@ Bagian ini perlu dibaca bersama status berikut.
 | Kegiatan dan agenda | **Belum ada** tabel maupun endpoint kegiatan. |
 | Pengumuman dan informasi | Berjalan sebagian: notifikasi bertarget per unit/kelompok/usia dengan Web Push dan log pengiriman. |
 | Laporan dan inventaris | **Belum ada** inventaris. Laporan yang ada baru backup/restore organisasi. |
+| Bantuan & Masukan (laporan pengguna) | Berjalan: laporan dikirim pengguna, nomor laporan `AC-<tahun>-<nnnn>`, balasan publik + catatan internal, status berjenjang, dan panel «Laporan Pengguna» untuk staf platform. Sengaja **tidak** terikat organisasi (tidak punya `organization_id`, tidak ikut backup organisasi); kontraknya di `docs/BANTUAN-DAN-LAPORAN.md`. |
 | Pengaturan lembaga | Berjalan: profil lembaga, ubah kata sandi, empat bahasa, preferensi notifikasi. |
 
 Beranda dan ringkasan: agenda, pengumuman, ringkasan kas, dan tugas sesuai peran pengguna. *(Rancangan;
@@ -316,10 +317,13 @@ dokumentasi sudah ada.)*
 
 ## 12. Pengujian dan Kriteria Kesiapan
 
-> **Status pengujian saat ini.** 150 uji otomatis lulus (`node --test "tests/**/*.test.js"`), termasuk
-> uji hak akses, validasi input, backup/restore, dan 67 pemeriksaan pada enam alur E2E. Yang **belum**
-> diuji karena fiturnya belum ada: skenario offline/sinkronisasi, konflik, keuangan, dan jadwal waktu
-> ibadah. Pengujian perangkat Android/iOS nyata juga belum dilakukan.
+> **Status pengujian saat ini** (diverifikasi ulang 2026-12-22). `npm test` **256/256 lulus**
+> (`node --test "tests/**/*.test.js"`, 29 suite), termasuk uji hak akses, validasi input, pembatas
+> percobaan login, backup/restore, dan Bantuan & Masukan. `node tests/e2e/jalankan-semua.mjs`
+> menjalankan **delapan** berkas E2E (±168 pemeriksaan) dan semuanya lulus. Di luar `npm test` ada berkas adversarial
+> `tests/audit/backup-adversarial.mjs`: **11 probe, 11 AMAN, 0 BOCOR**. Yang **belum** diuji karena
+> fiturnya belum ada: skenario offline/sinkronisasi, konflik, keuangan, dan jadwal waktu ibadah.
+> Pengujian perangkat Android/iOS nyata juga belum dilakukan.
 
 Setiap modul perlu melewati pengujian unit, integrasi, hak akses, validasi data, skenario offline,
 sinkronisasi, konflik, pemulihan cadangan, dan pengujian perangkat Android/iOS yang didukung.

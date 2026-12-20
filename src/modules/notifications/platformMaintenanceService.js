@@ -130,6 +130,14 @@ export class PlatformMaintenanceService {
           `SELECT COUNT(*) AS n FROM notification_logs
            WHERE status = 'FAILED' AND created_at >= ?`,
           [new Date(Date.now() - 86_400_000).toISOString()]
+        ),
+        // Pembatas percobaan login (migrasi 0015): berapa penghitung yang
+        // sedang menyimpan jeda, dan berapa yang benar-benar tertahan SEKARANG.
+        // Hanya angka — tidak ada email, IP, atau sidik jari di sini.
+        loginAttemptsTracked: this.count('SELECT COUNT(*) AS n FROM login_attempts'),
+        loginAttemptsBlocked: this.count(
+          'SELECT COUNT(*) AS n FROM login_attempts WHERE blocked_until IS NOT NULL AND blocked_until > ?',
+          [new Date().toISOString()]
         )
       },
       migrations,
