@@ -4,7 +4,10 @@
 Berkas ini menjelaskan cara menerbitkan `site/` sebagai halaman statis untuk domain resmi.
 Semua langkah di bawah adalah tindakan **pemilik**; tidak satu pun dijalankan dari repositori ini.
 
-Berkas halaman: [`site/index.html`](../../site/index.html) + [`site/styles.css`](../../site/styles.css).
+Halaman sudah berada di branch `main` (commit `fa33bb8`, hasil cherry-pick dari `2e8c15b`) dan sudah
+di-push ke `origin/main`. Jadi yang tersisa hanyalah keputusan dan tindakan pemilik di bagian 3.
+
+Berkas halaman: [`site/index.html`](../../site/index.html) + [`site/styles.css`](../../site/styles.css) + [`site/logo.svg`](../../site/logo.svg).
 
 ---
 
@@ -13,12 +16,13 @@ Berkas halaman: [`site/index.html`](../../site/index.html) + [`site/styles.css`]
 | Berkas | Isi |
 |---|---|
 | `site/index.html` | Satu halaman, empat bahasa sebagai bagian berurutan dengan jangkar `#id`, `#en`, `#ar`, `#zh-hans` (Arab memakai `dir="rtl"`). Tautan ke repositori, penanda "aplikasi segera hadir", kontak resmi lewat GitHub. |
-| `site/styles.css` | Satu berkas CSS. Variabel warna, mode gelap lewat `prefers-color-scheme`, tata letak responsif, tanpa gambar. |
+| `site/styles.css` | Satu berkas CSS. Variabel warna, mode gelap lewat `prefers-color-scheme`, tata letak responsif. |
+| `site/logo.svg` | Logo "AC" sebagai SVG: huruf digambar dengan garis (`stroke`), bukan teks, jadi bentuknya sama di semua mesin tanpa mengunduh font. Satu-satunya berkas gambar di halaman. |
 
 Batasan yang dipegang (dan harus tetap dipegang kalau halaman diubah):
 
 - **Tanpa JavaScript.** Tidak ada `<script>`, tidak ada panggilan API, tidak ada Service Worker. Halaman tidak bisa menyentuh sesi pengguna karena tidak ada kode yang berjalan.
-- **Tanpa pihak ketiga.** Tidak ada font eksternal, CDN, analitik, piksel, atau iframe. Semua CSS ada di berkas yang sama sekali lokal, jadi tidak ada permintaan keluar saat halaman dibuka.
+- **Tanpa pihak ketiga.** Tidak ada font eksternal, CDN, analitik, piksel, atau iframe. CSS dan logo ada di berkas yang sama sekali lokal, jadi semua permintaan saat halaman dibuka tetap berada di domain sendiri (lihat CSP `img-src 'self'` di bagian 4).
 - **Tanpa klaim yang belum benar.** Halaman menyebut aplikasi **belum tersedia** dan tidak menjanjikan tanggal rilis. Fitur yang disebut hanya yang sudah ada di repo (pendaftaran akun, peran per lembaga, Bantuan & Masukan, panel staf platform).
 - **Tanpa data pribadi.** Tidak ada alamat surel, nomor telepon, atau nama orang. Kontak resmi = tautan GitHub (issues dan private vulnerability reporting).
 
@@ -90,6 +94,7 @@ sebaiknya tetap divalidasi ulang supaya perubahan teks tidak tertahan di peramba
 |---|---|
 | `/` dan `/index.html` | `public, max-age=0, must-revalidate` |
 | `/styles.css` | `public, max-age=3600` (atau hash di nama berkas → `max-age=31536000, immutable`) |
+| `/logo.svg` | `public, max-age=86400` (ikon jarang berubah; aman dipanjang bila namanya diberi hash) |
 | selain itu | `public, max-age=86400` |
 
 Header tambahan yang disarankan (tidak wajib, tidak sensitif):
