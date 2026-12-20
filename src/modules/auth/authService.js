@@ -1,4 +1,5 @@
 import { generateId, hashPassword, verifyPassword, generateToken, hashToken } from '../../core/crypto.js';
+import { LoginAttemptService, TooManyLoginAttemptsError } from './loginAttemptService.js';
 
 /**
  * Masa berlaku sesi bila `SESSION_TTL_DAYS` tidak dapat dipakai.
@@ -79,11 +80,14 @@ export class AuthService {
   /**
    * @param {object} db koneksi D1
    * @param {object} [options]
-   * @param {object} [options.env] env Worker/dev server yang memuat `SESSION_TTL_DAYS`
+   * @param {object} [options.env] env Worker/dev server yang memuat `SESSION_TTL_DAYS`,
+   *   `LOGIN_MAX_ATTEMPTS`, dan `LOGIN_WINDOW_MINUTES`
+   * @param {() => number} [options.now] jam yang bisa diganti saat pengujian
    */
-  constructor(db, { env } = {}) {
+  constructor(db, { env, now } = {}) {
     this.db = db;
     this.sessionTtlDays = resolveSessionTtlDays(env);
+    this.loginAttempts = new LoginAttemptService(db, { env, now });
   }
 
   /**
@@ -159,6 +163,20 @@ export class AuthService {
       throw err;
     }
 
+    // Pembatas percobaan (migrasi 0015).
+    //
+    // Diperiksa SEBELUM kata sandi diverifikasi dan sebelum pengguna dicari:
+    // permintaan yang sudah melewati batas tidak menghabiskan biaya PBKDF2,
+    // tidak menyentuh tabel `users`, dan — yang penting — tidak memberi tahu
+    // apakah identifier itu punya akun. Alasannya karena pemeriksaan ini tidak
+    // bergantung pada hasil pencarian pengguna sama sekali: kunci penghitungnya
+    // hanya berisi hash identifier dan IP, bukan hasil `SELECT`.
+    const keys = await this.loginAttempts.keysFor({ identifier, ipAddress });
+    const gate = this.loginAttempts.check(keys);
+    if (gate.blocked) {
+      throw new TooManyLoginAttemptsError(gate.retryAfterSeconds);
+    }
+
     const cleanIdentifier = identifier.trim().toLowerCase();
     const user = this.db.prepare(`
       SELECT id, email, phone, password_hash, full_name, is_active
@@ -172,8 +190,17 @@ export class AuthService {
     const isValid = await verifyPassword(password, hashToCheck);
 
     if (!user || !isValid || !user.is_active) {
+      // Satu kegagalan dicatat untuk setiap kunci. Identifier yang tidak
+      // terdaftar ikut dihitung persis seperti yang terdaftar: kalau tidak,
+      // penyerang bisa membedakan keduanya dari kenyataan bahwa salah satunya
+      // bisa dicoba tanpa batas.
+      this.loginAttempts.recordFailure(keys);
       throw new InvalidCredentialsError();
     }
+
+    // Login berhasil: penghitung dibersihkan, termasuk tingkat jeda
+    // bertingkatnya. Inilah yang menjamin tidak ada penguncian permanen.
+    this.loginAttempts.clear(keys);
 
     const token = generateToken();
     const tokenDigest = await hashToken(token);

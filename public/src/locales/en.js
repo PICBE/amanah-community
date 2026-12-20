@@ -337,6 +337,8 @@
 
     /* ---------- Status & error messages ---------- */
     'err.generic': 'A system error occurred',
+    'err.tooManyAttempts': 'Too many sign-in attempts. This account and device are paused for a while.',
+    'err.tooManyAttemptsWait': 'Try again in {{menit}} minute(s).',
     'msg.registerSuccess': 'Registration successful! Please sign in.',
     'msg.unitCreated': 'Unit created successfully!',
     'msg.passwordChanged': 'Password updated. Other devices still using the old password have been signed out.',

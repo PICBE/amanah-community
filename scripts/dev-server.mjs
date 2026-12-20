@@ -111,7 +111,7 @@ if (devVars.VAPID_PUBLIC_KEY && devVars.VAPID_PRIVATE_KEY) {
 } else {
   console.log('VAPID: BELUM terkonfigurasi (push dilewati, notifikasi tetap tersimpan)');
 }
-const env = { DB: db, ENVIRONMENT: 'development', SESSION_TTL_DAYS: '30', ...devVars };
+const env = { DB: db, ENVIRONMENT: 'development', SESSION_TTL_DAYS: '30', LOGIN_MAX_ATTEMPTS: '5', LOGIN_WINDOW_MINUTES: '15', ...devVars };
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${port}`);

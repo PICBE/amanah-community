@@ -337,6 +337,8 @@
 
     /* ---------- Pesan status & galat ---------- */
     'err.generic': 'Terjadi kesalahan sistem',
+    'err.tooManyAttempts': 'Terlalu banyak percobaan masuk. Akun dan perangkat ini ditahan sementara—coba lagi nanti.',
+    'err.tooManyAttemptsWait': 'Coba lagi dalam {{menit}} menit.',
     'msg.registerSuccess': 'Registrasi berhasil! Silakan masuk.',
     'msg.unitCreated': 'Unit berhasil dibuat!',
     'msg.passwordChanged': 'Kata sandi diperbarui. Perangkat lain yang masih memakai kata sandi lama sudah dikeluarkan.',
