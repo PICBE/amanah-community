@@ -75,6 +75,65 @@ try {
   await page.click('#login-form button[type="submit"]');
   await page.waitForSelector('#dashboard-view:not(.hidden)', { timeout: 15000 });
 
+  // --- Sebelum punya lembaga: tombol Ekspor mati DAN alasannya terlihat ---
+  // Dulu tombolnya hanya disabled tanpa penjelasan, sehingga akun baru
+  // mengira aplikasinya rusak (atau membaca pesan "hubungi pengelola
+  // organisasi" padahal belum punya organisasi sama sekali).
+  const tanpaLembaga = await page.evaluate(() => {
+    const alasan = document.getElementById('backup-blocked-reason');
+    return {
+      eksporMati: document.getElementById('btn-backup-export')?.disabled ?? null,
+      alasanTampil: !!alasan && !alasan.classList.contains('hidden'),
+      teks: alasan ? alasan.textContent.replace(/\s+/g, ' ').trim() : '',
+      kunciMentah: alasan ? /backup\.(?:needOrg|warn|reminder|noPermission)/.test(alasan.textContent) : false,
+      tautan: Array.from(alasan?.querySelectorAll('a') || []).map((a) => ({
+        href: a.getAttribute('href'),
+        teks: a.textContent.trim()
+      })),
+      hintIzinTersembunyi: document.getElementById('backup-export-hint')?.classList.contains('hidden') ?? null,
+      hintIzinTeks: document.getElementById('backup-export-hint')?.textContent.trim() || ''
+    };
+  });
+  cek('Akun tanpa lembaga: tombol Ekspor mati', tanpaLembaga.eksporMati === true);
+  cek('Alasan tombol Ekspor mati terlihat (bukan tombol bisu)', tanpaLembaga.alasanTampil === true);
+  cek(
+    'Alasan menyebut pembuatan/penggabungan lembaga',
+    /lembaga/i.test(tanpaLembaga.teks),
+    tanpaLembaga.teks.slice(0, 90)
+  );
+  cek('Alasan memakai kalimat terjemahan, bukan kunci mentah', !tanpaLembaga.kunciMentah);
+  cek(
+    'Alasan menyediakan dua jalan keluar (buat lembaga / gabung)',
+    tanpaLembaga.tautan.length === 2 &&
+      tanpaLembaga.tautan.some((t) => t.href === '#create-unit-box') &&
+      tanpaLembaga.tautan.some((t) => t.href === '#invite-accept-box'),
+    tanpaLembaga.tautan.map((t) => t.href).join(' | ')
+  );
+  cek(
+    'Tanpa lembaga TIDAK memakai pesan "hubungi pengelola organisasi"',
+    !/pengelola organisasi/i.test(tanpaLembaga.hintIzinTeks),
+    tanpaLembaga.hintIzinTeks.slice(0, 80)
+  );
+
+  // Tautan harus benar-benar menggulir ke sasaran yang ada di halaman
+  // (aplikasi ini satu halaman tanpa router, jadi #anchor polos tidak cukup).
+  const sasaranTautan = await page.evaluate(() => ({
+    buat: !!document.getElementById('create-unit-box'),
+    gabung: !!document.getElementById('invite-accept-box')
+  }));
+  cek(
+    'Sasaran tautan alasan ada di halaman (buat & gabung lembaga)',
+    sasaranTautan.buat && sasaranTautan.gabung
+  );
+
+  // Klik tautan "buat lembaga": sasaran disorot (bukti handler terpasang).
+  await page.evaluate(() => document.getElementById('link-backup-create-unit').click());
+  const sorot = await page.evaluate(() =>
+    document.getElementById('create-unit-box').classList.contains('lembaga-focus')
+  );
+  cek('Tautan "buat lembaga" menyorot formulir yang benar', sorot === true);
+  await page.evaluate(() => document.getElementById('create-unit-box').classList.remove('lembaga-focus'));
+
   // Daftarkan satu unit lembaga (data yang nanti harus pulih)
   await page.evaluate(() => {
     const codeEl = document.getElementById('unit-code');
@@ -93,6 +152,16 @@ try {
     () => document.querySelectorAll('#units-list .unit-card').length > 0,
     { timeout: 15000 }
   ).catch(() => {});
+
+  // Setelah punya lembaga, alasan "belum ada lembaga" harus hilang sendiri.
+  await page.waitForFunction(
+    () => document.getElementById('backup-blocked-reason')?.classList.contains('hidden'),
+    { timeout: 15000 }
+  ).catch(() => {});
+  const alasanSetelahLembaga = await page.evaluate(() => ({
+    tersembunyi: document.getElementById('backup-blocked-reason')?.classList.contains('hidden') ?? null
+  }));
+  cek('Alasan "belum ada lembaga" hilang setelah lembaga dibuat', alasanSetelahLembaga.tersembunyi === true);
   const jumlahUnit = await page.evaluate(
     () => document.querySelectorAll('#units-list .unit-card').length
   );
@@ -113,6 +182,41 @@ try {
     'Instruksi simpan di tempat aman tampil',
     teksInstruksi.includes('aman') && teksInstruksi.includes('enkripsi')
   );
+
+  // --- Peringatan kejujuran: tidak ada backup otomatis / OAuth Google ---
+  // Kartu ini harus MENGATAKAN bahwa tidak ada salinan otomatis di Drive.
+  // Kalau nanti ada yang menuliskan seolah aplikasi mengunggah sendiri,
+  // kompirmasi ini yang menangkapnya.
+  const kartu = await page.evaluate(() => {
+    const el = document.getElementById('backup-warning-card');
+    return el ? { ada: true, teks: el.textContent.replace(/\s+/g, ' ').trim() } : { ada: false, teks: '' };
+  });
+  cek('Kartu peringatan backup manual tampil', kartu.ada);
+  cek(
+    'Kartu menyatakan tidak ada salinan otomatis di Google Drive',
+    /belum menyimpan salinan backup otomatis/i.test(kartu.teks),
+    kartu.teks.slice(0, 90)
+  );
+
+  const langkah = await page.$$eval('#backup-warning-card .backup-steps li', (ls) => ls.map((l) => l.textContent.trim()));
+  cek('Panduan backup berisi 3 langkah', langkah.length === 3, langkah.join(' | '));
+
+  // Tautan keluar harus aman: tab baru + noopener, dan menuju drive.google.com.
+  const tautan = await page.evaluate(() => {
+    const a = document.getElementById('btn-open-gdrive');
+    if (!a) return null;
+    return { href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel') || '' };
+  });
+  cek('Tombol "Buka Google Drive" ada', !!tautan);
+  cek('Tautan Drive membuka tab baru dengan noopener', !!tautan && tautan.target === '_blank' && /noopener/.test(tautan.rel));
+  cek('Tautan Drive menuju host drive.google.com', !!tautan && /^https:\/\/drive\.google\.com\//.test(tautan.href), tautan && tautan.href);
+
+  // Pengingat awal: perangkat baru belum punya backup.
+  const pengingatAwal = await page.$eval('#backup-reminder', (el) => ({
+    teks: el.textContent.trim(),
+    tersembunyi: el.classList.contains('hidden')
+  }));
+  cek('Pengingat "belum ada backup" tampil di perangkat baru', !pengingatAwal.tersembunyi && /Belum ada backup/i.test(pengingatAwal.teks), pengingatAwal.teks);
 
   // --- 1. Ekspor ---
   const enabledAfterLogin = await page.evaluate(() => {
@@ -273,7 +377,23 @@ try {
   const statusKorup = await page.$eval('#backup-status', (el) => el.textContent);
   cek('Impor file korup ditolak dengan pesan jelas', /Gagal/.test(statusKorup), statusKorup);
 
-  // --- 5. Tidak ada galat konsol tak terduga ---
+  // --- 5. Pengingat mengikuti waktu backup terakhir ---
+  // Disetel langsung di localStorage supaya tidak bergantung pada jam mesin:
+  // yang diuji adalah kalimat yang muncul, bukan aritmetika tanggal.
+  const ujiPengingat = async (msLalu, pola, nama) => {
+    await page.evaluate((ms) => {
+      localStorage.setItem('amanah_backup_last_at', String(ms));
+    }, Date.now() - msLalu);
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#backup-reminder', { timeout: 15000 });
+    const teks = await page.$eval('#backup-reminder', (el) => el.textContent.trim());
+    cek(nama, pola.test(teks), teks);
+  };
+  await ujiPengingat(3 * 3600 * 1000, /dibuat hari ini/i, 'Pengingat: backup hari ini dikenali');
+  await ujiPengingat(3 * 86400000, /3 hari lalu/i, 'Pengingat: hitungan hari backup terakhir');
+  await ujiPengingat(30 * 86400000, /lebih dari 7 hari/i, 'Pengingat: backup basi (>7 hari) diperingatkan');
+
+  // --- 6. Tidak ada galat konsol tak terduga ---
   const galatNyata = galatKonsol.filter(
     (t) => !/status of 4\d\d/i.test(t) && !/Failed to load resource/i.test(t)
   );

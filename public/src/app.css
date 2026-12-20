@@ -897,6 +897,130 @@ html[dir="rtl"] .member-item-head {
   margin-top: 0.25rem;
 }
 
+/* Kartu peringatan + panduan backup manual.
+   Netral (bukan hijau) karena isinya peringatan, bukan tanda "semua beres".
+   Semua teks memakai properti logis (margin-inline) supaya cermin di RTL. */
+.backup-warning-card {
+  margin-block: 0.9rem 1rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid #fcd34d;
+  border-inline-start: 4px solid #f59e0b;
+  border-radius: var(--radius);
+  background: #fffbeb;
+}
+
+.backup-warning-card h4 {
+  font-size: 0.95rem;
+  margin-block: 0 0.4rem;
+}
+
+.backup-warning-card p {
+  font-size: 0.85rem;
+  margin-block: 0 0.5rem;
+}
+
+.backup-steps {
+  font-size: 0.85rem;
+  margin: 0.4rem 0 0.6rem;
+  padding-inline-start: 1.25rem;
+}
+
+.backup-steps li {
+  margin-block-end: 0.2rem;
+}
+
+.backup-reminder {
+  font-size: 0.85rem;
+  margin-block: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius);
+  background: #fef3c7;
+  color: #92400e;
+  overflow-wrap: anywhere;
+}
+
+/* Pembatalan / tidak terverifikasi: sengaja TIDAK hijau, supaya tidak terbaca
+   sebagai "data sudah aman". */
+.backup-reminder.unverified {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.backup-reminder.ok {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+/* Alasan tombol Ekspor mati karena belum ada lembaga aktif.
+   Warna peringatan (amber), BUKAN hijau sukses: ini keadaan yang harus
+   dibereskan dulu, bukan kabar baik. */
+.backup-blocked {
+  margin-block: 0.5rem 0.35rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #fcd34d;
+  border-inline-start: 4px solid #d97706;
+  border-radius: var(--radius);
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.backup-blocked p {
+  margin: 0;
+}
+
+.backup-blocked-links {
+  margin-block-start: 0.35rem !important;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  align-items: baseline;
+}
+
+.backup-blocked-links a {
+  color: #92400e;
+  font-weight: 600;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+/* Sasaran tautan "buat/gabung lembaga" disorot sebentar supaya mata
+   menemukannya setelah halaman digulir. Hanya garis, tidak menggeser tata
+   letak. */
+.lembaga-focus {
+  outline: 2px solid #d97706;
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+
+.backup-gdrive {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Layar sempit (320–390 px): jangan sampai panduan menabrak tepi. */
+@media (max-width: 400px) {
+  .backup-warning-card {
+    padding: 0.6rem 0.65rem;
+  }
+
+  .backup-warning-card h4 {
+    font-size: 0.9rem;
+  }
+
+  .backup-steps {
+    padding-inline-start: 1rem;
+  }
+
+  .backup-gdrive {
+    display: block;
+    width: 100%;
+    text-align: center;
+  }
+}
+
 .backup-status {
   margin-top: 0.4rem;
   padding: 0.4rem 0.6rem;
