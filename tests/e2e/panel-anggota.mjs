@@ -1,9 +1,8 @@
 /* Uji panel "Anggota Unit" di dasbor.
  *
- * Jalankan server dev dulu:
- *   node scripts/dev-server.mjs &
- *   CHROME=/opt/hefesto/navegador/chromium-1259/chrome-linux-arm64/chrome \
- *   node tests/e2e/panel-anggota.mjs http://127.0.0.1:8787
+ * Mandiri: server dev dinyalakan sendiri lewat server-uji.mjs, lalu dimatikan.
+ *   node tests/e2e/panel-anggota.mjs                    (server dibuat otomatis)
+ *   node tests/e2e/panel-anggota.mjs <url>              (menumpang server luar)
  *
  * Yang diperiksa:
  *  1. OWNER melihat tombol "Kelola Anggota" di kartu unit; akun non-anggota tidak.
@@ -18,13 +17,11 @@
  */
 import puppeteer from 'puppeteer-core';
 import { pakaiBahasaIndonesia } from './helper-bahasa.mjs';
+import { siapkanServer, cariChrome } from './server-uji.mjs';
 
-const BASE = process.argv[2] || 'http://127.0.0.1:8787';
-const CHROME = process.env.CHROME;
-if (!CHROME) {
-  console.error('Setel CHROME=/path/ke/chrome');
-  process.exit(2);
-}
+const srv = await siapkanServer(process.argv[2]);
+const BASE = srv.baseUrl;
+const CHROME = cariChrome();
 
 const stamp = Date.now().toString(36);
 const ownerEmail = `owner-${stamp}@contoh.id`;
@@ -268,6 +265,7 @@ try {
   await page.screenshot({ path: '.hefesto/capturas/panel-anggota.png', fullPage: false });
 } finally {
   await browser.close();
+  await srv.matikan();
 }
 console.log(hasil.join('\n'));
 console.log(`\n${hasil.length - gagal}/${hasil.length} lulus`);

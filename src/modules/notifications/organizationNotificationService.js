@@ -71,6 +71,14 @@ export class OrganizationNotificationService {
    * Satu query, satu bentuk hasil — dipakai oleh semua endpoint supaya
    * "daftar organisasi yang tampil" dan "organisasi yang boleh dikirimi"
    * tidak pernah berbeda.
+   *
+   * ADR 0002 (Fase 3): setelah migrasi 0012 mencabut izin ini dari peran
+   * UNIT, sumber kewenangan siaran hanya `organization_memberships` (ORG_OWNER).
+   * Baris dari `memberships` TETAP dibaca untuk dua alasan: (a) database yang
+   * belum menjalankan 0012 tidak mendadak kehilangan wewenang, dan (b) unit
+   * asal pengumuman (`unitId`) hanya bisa divalidasi bila unit-unitnya
+   * diketahui. Yang menentukan boleh/tidaknya tetap izin di `role_permissions`,
+   * bukan nama peran.
    */
   authorizedOrganizations(userId) {
     if (!userId) return [];
@@ -112,7 +120,88 @@ export class OrganizationNotificationService {
         code: row.unit_code
       });
     }
+
+    // Pengelola organisasi yang bukan anggota unit mana pun (dan setiap
+    // ORG_OWNER setelah 0012) masuk dari sini, dengan `units: []` — sah.
+    const orgRows = this.db
+      .prepare(
+        `SELECT o.id AS organization_id, o.name AS organization_name
+         FROM organization_memberships om
+         JOIN organizations o ON o.id = om.organization_id
+         WHERE om.user_id = ?
+           AND om.status = 'ACTIVE'
+           AND om.role_id IN (
+             SELECT rp.role_id
+             FROM role_permissions rp
+             JOIN permissions p ON p.id = rp.permission_id
+             WHERE p.code = ?
+           )
+         ORDER BY o.name COLLATE NOCASE ASC`
+      )
+      .bind(userId, ORG_NOTIFY_PERMISSION)
+      .all().results;
+
+    for (const row of orgRows || []) {
+      if (!byOrg.has(row.organization_id)) {
+        byOrg.set(row.organization_id, {
+          id: row.organization_id,
+          name: row.organization_name,
+          units: []
+        });
+      }
+    }
+
+    // Wewenang tingkat organisasi berlaku untuk SELURUH unit di bawahnya,
+    // bukan hanya unit tempat ia kebetulan menjadi anggota. Setelah 0012 unit
+    // OWNER tidak lagi memegang `organization:notify`, jadi tanpa langkah ini
+    // `units` kosong dan unit asal pengumuman selalu ditolak
+    // ("Unit asal tidak berada di organisasi Anda"). Daftar unit di sini juga
+    // yang dipakai panel untuk memilih unit asal, jadi harus lengkap.
+    for (const org of byOrg.values()) {
+      const unitRows = this.db
+        .prepare(
+          `SELECT id, name, code FROM organization_units
+           WHERE organization_id = ?
+           ORDER BY name COLLATE NOCASE ASC`
+        )
+        .bind(org.id)
+        .all().results;
+      for (const unit of unitRows || []) {
+        if (!org.units.some((u) => u.id === unit.id)) org.units.push(unit);
+      }
+    }
+
     return Array.from(byOrg.values());
+  }
+
+  /**
+   * Apakah pengguna adalah "orang di dalam organisasi": anggota unit AKTIF
+   * ATAU pengelola organisasi AKTIF (`organization_memberships`).
+   *
+   * Kenapa harus dua sumber: setelah migrasi 0012, pemegang ORG_OWNER bisa
+   * saja tidak menjadi anggota unit mana pun. Kalau penerima hanya dihitung
+   * dari `memberships`, pengelola organisasi tidak akan pernah menerima
+   * pengumumannya sendiri dan `recipient_count` berbohong.
+   *
+   * Dipakai sebagai satu-satunya definisi "anggota organisasi" oleh
+   * countRecipients/listPushRecipients/listForUser; jangan menyalin logikanya
+   * ke tempat lain tanpa mengubah ketiganya sekaligus.
+   */
+  isOrganizationPerson(organizationId, userId) {
+    const row = this.db
+      .prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM memberships m
+              JOIN organization_units ou ON ou.id = m.unit_id
+             WHERE m.user_id = ? AND m.status = 'ACTIVE'
+               AND ou.organization_id = ?)
+         + (SELECT COUNT(*) FROM organization_memberships om
+             WHERE om.user_id = ? AND om.status = 'ACTIVE'
+               AND om.organization_id = ?) AS total`
+      )
+      .bind(userId, organizationId, userId, organizationId)
+      .first();
+    return Boolean(row && Number(row.total) > 0);
   }
 
   /** Apakah pengguna boleh mengirim siaran untuk organisasi ini. */
@@ -143,15 +232,24 @@ export class OrganizationNotificationService {
   countRecipients(organizationId) {
     const row = this.db
       .prepare(
-        `SELECT COUNT(DISTINCT m.user_id) AS total
-         FROM memberships m
-         JOIN organization_units u ON u.id = m.unit_id
-         JOIN users usr ON usr.id = m.user_id
-         WHERE u.organization_id = ?
-           AND m.status = 'ACTIVE'
-           AND usr.is_active = 1`
+        `SELECT COUNT(*) AS total FROM (
+           SELECT usr.id AS user_id
+           FROM memberships m
+           JOIN organization_units u ON u.id = m.unit_id
+           JOIN users usr ON usr.id = m.user_id
+           WHERE u.organization_id = ?
+             AND m.status = 'ACTIVE'
+             AND usr.is_active = 1
+           UNION
+           SELECT usr.id AS user_id
+           FROM organization_memberships om
+           JOIN users usr ON usr.id = om.user_id
+           WHERE om.organization_id = ?
+             AND om.status = 'ACTIVE'
+             AND usr.is_active = 1
+         )`
       )
-      .bind(organizationId)
+      .bind(organizationId, organizationId)
       .first();
     return row && row.total ? Number(row.total) : 0;
   }
@@ -164,18 +262,31 @@ export class OrganizationNotificationService {
     return this.db
       .prepare(
         `SELECT DISTINCT usr.id AS user_id, s.id AS subscription_id, s.endpoint, s.p256dh, s.auth
-         FROM memberships m
-         JOIN organization_units u ON u.id = m.unit_id
-         JOIN users usr ON usr.id = m.user_id
+         FROM users usr
          JOIN push_subscriptions s ON s.user_id = usr.id AND s.is_active = 1
          LEFT JOIN notification_preferences p ON p.user_id = usr.id
-         WHERE u.organization_id = ?
-           AND m.status = 'ACTIVE'
-           AND usr.is_active = 1
+         WHERE usr.is_active = 1
            AND COALESCE(p.organization_notifications, 1) = 1
+           AND (
+             EXISTS (
+               SELECT 1
+               FROM memberships m
+               JOIN organization_units u ON u.id = m.unit_id
+               WHERE m.user_id = usr.id
+                 AND m.status = 'ACTIVE'
+                 AND u.organization_id = ?
+             )
+             OR EXISTS (
+               SELECT 1
+               FROM organization_memberships om
+               WHERE om.user_id = usr.id
+                 AND om.status = 'ACTIVE'
+                 AND om.organization_id = ?
+             )
+           )
          ORDER BY usr.id, s.id`
       )
-      .bind(organizationId)
+      .bind(organizationId, organizationId)
       .all().results;
   }
 
@@ -511,13 +622,22 @@ export class OrganizationNotificationService {
         ON r.notification_id = n.id AND r.user_id = ?
       WHERE n.status = 'AKTIF'
         AND (n.expires_at IS NULL OR n.expires_at > ?)
-        AND EXISTS (
-          SELECT 1
-          FROM memberships m
-          JOIN organization_units ou ON ou.id = m.unit_id
-          WHERE m.user_id = ?
-            AND m.status = 'ACTIVE'
-            AND ou.organization_id = n.organization_id
+        AND (
+          EXISTS (
+            SELECT 1
+            FROM memberships m
+            JOIN organization_units ou ON ou.id = m.unit_id
+            WHERE m.user_id = ?
+              AND m.status = 'ACTIVE'
+              AND ou.organization_id = n.organization_id
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM organization_memberships om
+            WHERE om.user_id = ?
+              AND om.status = 'ACTIVE'
+              AND om.organization_id = n.organization_id
+          )
         )
         AND COALESCE(
           (SELECT p.organization_notifications FROM notification_preferences p WHERE p.user_id = ?),
@@ -528,7 +648,7 @@ export class OrganizationNotificationService {
 
     return this.db
       .prepare(sql)
-      .bind(userId, nowIso(), userId, userId)
+      .bind(userId, nowIso(), userId, userId, userId)
       .all()
       .results
       .map((row) => ({

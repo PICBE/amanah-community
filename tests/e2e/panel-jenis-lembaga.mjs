@@ -1,7 +1,8 @@
 /* Uji panel developer: pilihan "Jenis Lembaga Penerima" pada form notifikasi.
  *
- *   CHROME=/opt/hefesto/navegador/chromium-1259/chrome-linux-arm64/chrome \
- *   node tests/e2e/panel-jenis-lembaga.mjs http://127.0.0.1:8787
+ * Mandiri: server dev dinyalakan sendiri lewat server-uji.mjs, lalu dimatikan.
+ *   node tests/e2e/panel-jenis-lembaga.mjs              (server dibuat otomatis)
+ *   node tests/e2e/panel-jenis-lembaga.mjs <url>        (menumpang server luar)
  *
  * Yang diperiksa:
  *  1. Panel developer muncul untuk pemegang peran PLATFORM_OWNER.
@@ -13,13 +14,11 @@
 import puppeteer from 'puppeteer-core';
 import { DatabaseSync } from 'node:sqlite';
 import { pakaiBahasaIndonesia } from './helper-bahasa.mjs';
+import { siapkanServer, cariChrome } from './server-uji.mjs';
 
-const BASE = process.argv[2] || 'http://127.0.0.1:8787';
-const CHROME = process.env.CHROME;
-if (!CHROME) {
-  console.error('Setel CHROME=/path/ke/chrome');
-  process.exit(2);
-}
+const srv = await siapkanServer(process.argv[2]);
+const BASE = srv.baseUrl;
+const CHROME = cariChrome();
 
 const stamp = Date.now().toString(36);
 const email = `dev-${stamp}@contoh.id`;
@@ -134,6 +133,15 @@ try {
   cek('uji selesai tanpa lemparan', false, err.message);
 } finally {
   await browser.close();
+  // 500 di peramban hanya tampil sebagai "Failed to load resource"; jejak
+  // sebenarnya (stack/`eventId`) ada di log server. Cetak bila ada yang gagal.
+  if (gagal > 0 && typeof srv.keluaran === 'function') {
+    const { stdout, stderr } = srv.keluaran();
+    const potong = (t) => (t || '').trim().split('\n').slice(-25).join('\n');
+    console.log('--- log server (stdout) ---\n' + (potong(stdout) || '(kosong)'));
+    console.log('--- log server (stderr) ---\n' + (potong(stderr) || '(kosong)'));
+  }
+  await srv.matikan();
 }
 
 console.log(hasil.join('\n'));

@@ -675,6 +675,103 @@ html[dir="rtl"] .member-item-head {
   border-left: 3px solid #0f766e;
 }
 
+/* ---------------------------------------------------------------
+ * Pengelola Organisasi (ADR 0002 Fase 5)
+ * Panel ini hanya dipakai kalau organisasi punya beberapa unit dan beberapa
+ * pengelola; tata letaknya dua kartu berdampingan di layar lebar dan satu
+ * kolom di ponsel.
+ * --------------------------------------------------------------- */
+.org-admin-panel {
+  border-left: 3px solid #7c3aed;
+}
+
+.org-admin-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.org-admin-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  margin: 0.75rem 0 1.25rem;
+}
+
+@media (min-width: 640px) {
+  .org-admin-summary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.org-admin-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.75rem;
+  background: #fff;
+}
+
+.org-admin-card h4 {
+  margin: 0 0 0.4rem;
+  font-size: 0.9rem;
+}
+
+.org-admin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.org-admin-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+}
+
+.org-admin-count {
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.org-admin-members {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.org-admin-member {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.7rem;
+  background: #fff;
+}
+
+.org-admin-member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+}
+
+.org-admin-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #5b21b6;
+  background: #ede9fe;
+  border-radius: 999px;
+  padding: 0.1rem 0.5rem;
+  white-space: nowrap;
+}
+
 .org-notif-history-title {
   font-size: 0.9rem;
   margin: 1rem 0 0.5rem;

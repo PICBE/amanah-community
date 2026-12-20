@@ -1,9 +1,9 @@
 /* Uji ujung-ke-ujung BACKUP & RESTORE di browser sungguhan.
  *
- * Jalankan server dev dulu (dalam perintah yang sama, karena server mati saat
- * sesi run_command selesai), lalu:
- *   CHROME=/opt/hefesto/navegador/chromium-1259/chrome-linux-arm64/chrome \
- *   node tests/e2e/backup-restore.mjs http://127.0.0.1:8787
+ * Mandiri: server dev dinyalakan sendiri lewat server-uji.mjs, lalu dimatikan,
+ * jadi tidak perlu lagi satu perintah yang menyalakan server lebih dulu.
+ *   node tests/e2e/backup-restore.mjs                   (server dibuat otomatis)
+ *   node tests/e2e/backup-restore.mjs <url>             (menumpang server luar)
  *
  * Yang diperiksa:
  *  1. Ekspor -> file JSON terenkripsi, password TIDAK ada di dalam file.
@@ -15,13 +15,11 @@
 import puppeteer from 'puppeteer-core';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { pakaiBahasaIndonesia } from './helper-bahasa.mjs';
+import { siapkanServer, cariChrome } from './server-uji.mjs';
 
-const BASE = process.argv[2] || 'http://127.0.0.1:8787';
-const CHROME = process.env.CHROME;
-if (!CHROME) {
-  console.error('Setel CHROME=/path/ke/chrome');
-  process.exit(2);
-}
+const srv = await siapkanServer(process.argv[2]);
+const BASE = srv.baseUrl;
+const CHROME = cariChrome();
 
 const PASSWORD = 'rahasia123';
 const FILE_BACKUP = '/tmp/amanah-backup-e2e.json';
@@ -140,10 +138,24 @@ try {
     backupJson = await page.evaluate(async () => {
       const pw = 'rahasia123';
       const token = localStorage.getItem('amanah_token');
+      // Sejak ADR 0002 Fase 4 backup adalah tindakan tingkat ORGANISASI: server
+      // membangun ulang konteks dari DB dan sengaja TIDAK menebak organisasi
+      // bila klien tidak menyebutnya. Aplikasi mengirimnya dari
+      // `state.currentContext` (disimpan di localStorage sebagai amanah_context),
+      // jadi uji ini harus melakukan hal yang sama — kalau tidak, jawabannya 403
+      // "Organisasi tidak ditemukan" dan itu perilaku yang benar, bukan bug.
+      let ctx = {};
+      try {
+        ctx = JSON.parse(localStorage.getItem('amanah_context') || '{}') || {};
+      } catch { ctx = {}; }
       const res = await fetch('/api/user/backup/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ password: pw })
+        body: JSON.stringify({
+          password: pw,
+          organizationId: ctx.organizationId || undefined,
+          unitId: ctx.unitId || undefined
+        })
       });
       if (!res.ok) {
         const teks = await res.text().catch(() => '');
@@ -268,6 +280,7 @@ try {
   cek('Tidak ada galat konsol tak terduga', galatNyata.length === 0, galatNyata.join(' | '));
 } finally {
   await browser.close();
+  await srv.matikan();
 }
 
 console.log('\n' + hasil.join('\n'));

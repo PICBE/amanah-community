@@ -75,38 +75,42 @@ export class RbacService {
   }
 
   /**
-   * Daftar peran + izin seorang pengguna pada SATU organisasi, digabung dari
-   * seluruh unit aktif di organisasi itu.
+   * Daftar peran + izin seorang pengguna pada SATU organisasi.
    *
-   * `getUserPermissions()` bekerja per unit; endpoint tingkat organisasi (buat
-   * unit, ubah wilayah/profil unit) butuh jawaban "apakah orang ini berwenang di
-   * organisasi ini". Keanggotaan hanya berlaku pada unitnya sendiri, jadi izin
-   * organisasi adalah gabungan izin seluruh unit yang diikuti pengguna.
-   * Mengembalikan `null` bila pengguna tidak punya keanggotaan aktif di sana.
+   * ADR 0002 (Fase 2): wewenang tingkat organisasi HANYA dibaca dari
+   * `organization_memberships`. Sebelumnya fungsi ini menggabungkan izin dari
+   * seluruh unit yang diikuti pengguna, dan itu berarti OWNER satu unit otomatis
+   * berwenang atas seluruh organisasi (mis. menambah unit di unit lain).
+   * Kegagalan yang ditutup di sini bersifat wewenang, bukan tampilan.
+   *
+   * `memberships` (per unit) tetap dipakai untuk izin di dalam satu unit lewat
+   * `getUserPermissions()`; hanya jalur organisasi yang berpindah sumber.
+   *
+   * Mengembalikan `null` bila pengguna tidak punya keanggotaan organisasi aktif.
+   * Unit yang diikuti TIDAK lagi memengaruhi hasil, jadi pengelola organisasi
+   * yang bukan anggota unit mana pun tetap sah (dan sebuah unit OWNER tanpa
+   * `ORG_OWNER` tidak lagi mendapat wewenang tingkat organisasi).
    */
   async getOrganizationPermissions(userId, organizationId) {
     if (!userId || !organizationId) return null;
 
     const rows = this.db.prepare(`
       SELECT r.code AS role_code, p.code AS permission_code,
-             m.unit_id AS unit_id, u.organization_id AS organization_id
-      FROM memberships m
-      JOIN organization_units u ON u.id = m.unit_id
-      JOIN roles r ON r.id = m.role_id
+             om.organization_id AS organization_id
+      FROM organization_memberships om
+      JOIN roles r ON r.id = om.role_id
       LEFT JOIN role_permissions rp ON rp.role_id = r.id
       LEFT JOIN permissions p ON p.id = rp.permission_id
-      WHERE m.user_id = ? AND m.status = 'ACTIVE' AND u.organization_id = ?
+      WHERE om.user_id = ? AND om.status = 'ACTIVE' AND om.organization_id = ?
     `).bind(userId, organizationId).all().results;
 
     if (!rows || rows.length === 0) return null;
 
     const roles = new Set();
     const permissions = new Set();
-    const qualifiedUnits = new Set();
 
     for (const row of rows) {
       if (row.role_code) roles.add(row.role_code);
-      if (row.unit_id) qualifiedUnits.add(row.unit_id);
       if (row.permission_code) permissions.add(row.permission_code);
     }
 
@@ -114,8 +118,7 @@ export class RbacService {
       userId,
       organizationId,
       roles: Array.from(roles),
-      permissions: Array.from(permissions),
-      memberOfUnits: Array.from(qualifiedUnits)
+      permissions: Array.from(permissions)
     };
   }
 
@@ -230,7 +233,8 @@ export class RbacService {
           organization_id: row.organization_id,
           organization_code: row.organization_code,
           organization_name: row.organization_name,
-          units: []
+          units: [],
+          organizationRoles: []
         });
       }
       const org = byOrg.get(row.organization_id);
@@ -243,6 +247,38 @@ export class RbacService {
           institution_type: row.institution_type,
           role_code: row.role_code
         });
+      }
+    }
+
+    // ADR 0002 Fase 2 (dampak §7): pengelola organisasi yang TIDAK menjadi
+    // anggota unit mana pun tidak muncul dari `memberships` di atas, sehingga ia
+    // hilang dari pemilih konteks dan `resolveContext()` menolak konteksnya —
+    // padahal justru dialah pemegang wewenang tingkat organisasi. Baris
+    // `organization_memberships` karenanya ikut dibaca dan organisasi yang belum
+    // punya unit tetap ditampilkan (`unitCount: 0` sah).
+    const orgRows = this.db.prepare(`
+      SELECT o.id AS organization_id, o.code AS organization_code, o.name AS organization_name,
+             r.code AS role_code
+      FROM organization_memberships om
+      JOIN organizations o ON o.id = om.organization_id
+      JOIN roles r ON r.id = om.role_id
+      WHERE om.user_id = ? AND om.status = 'ACTIVE'
+      ORDER BY o.name ASC
+    `).bind(userId).all().results;
+
+    for (const row of orgRows || []) {
+      if (!byOrg.has(row.organization_id)) {
+        byOrg.set(row.organization_id, {
+          organization_id: row.organization_id,
+          organization_code: row.organization_code,
+          organization_name: row.organization_name,
+          units: [],
+          organizationRoles: []
+        });
+      }
+      const org = byOrg.get(row.organization_id);
+      if (row.role_code && !org.organizationRoles.includes(row.role_code)) {
+        org.organizationRoles.push(row.role_code);
       }
     }
 
@@ -266,6 +302,19 @@ export class RbacService {
    *   3. Tidak ada tebakan: bila unit yang
    *      diminta tidak sah, hasilnya `{ organizationId: null, unitId: null }`.
    *      Pemanggil tidak boleh menebak "organisasi pertama" darinya.
+   *
+   * PENGECUALIAN yang disengaja (ADR 0002 Fase 4): organisasi SAH dikembalikan
+   * dengan `unitId: null` bila pengguna adalah pengelola aktif organisasi itu
+   * menurut `organization_memberships`, meski ia bukan anggota satu unit pun.
+   * Tanpa pengecualian ini, satu-satunya pemegang wewenang backup (ORG_OWNER)
+   * justru tertolak oleh halaman backup-nya sendiri — dan sejak Fase 3 ia juga
+   * satu-satunya yang boleh menyiarkan pengumuman. `unitId: null` SENGAJA:
+   * tidak ada unit yang boleh ditebak untuknya (aturan 3 tetap berlaku), dan
+   * pemanggil yang butuh unit harus memilih sendiri.
+   *
+   * Efek sampingnya nol untuk endpoint per unit: `isActiveUnitMember()` dan
+   * `hasPermission(userId, unitId, …)` tetap menolak `unitId: null`, jadi
+   * pengecualian ini tidak membuka satu pun tindakan di dalam unit.
    *
    * @returns {Promise<{organizationId: string|null, unitId: string|null,
    *   organization: object|null, unit: object|null, organizations: object[],
@@ -301,6 +350,13 @@ export class RbacService {
     if (unit && !org) {
       org = organizations.find((o) => o.organization_id === unit.organization_id) || null;
     }
+
+    // Pengelola organisasi tanpa unit (ADR 0002 Fase 4): `listUserOrganizations()`
+    // sudah memasukkan organisasi dari `organization_memberships`, jadi `org` sah
+    // meski `unit` tetap null. Yang perlu dijamin hanyalah bahwa unit baru
+    // ditebak bila pengguna MEMANG punya unit di organisasi itu — dan itu sudah
+    // ditangani cabang "organisasi saja" di atas. Konteks organisasi tanpa unit
+    // dipertahankan; pemanggil yang membutuhkan unit harus menolaknya sendiri.
 
     return {
       organizationId: org?.organization_id || null,

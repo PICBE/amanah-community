@@ -1,7 +1,8 @@
 /* Uji panel "Pemeliharaan Platform" di panel developer.
  *
- *   CHROME=/opt/hefesto/navegador/chromium-1259/chrome-linux-arm64/chrome \
- *   node tests/e2e/panel-pemeliharaan.mjs http://127.0.0.1:8787
+ * Mandiri: server dev dinyalakan sendiri lewat server-uji.mjs, lalu dimatikan.
+ *   node tests/e2e/panel-pemeliharaan.mjs               (server dibuat otomatis)
+ *   node tests/e2e/panel-pemeliharaan.mjs <url>         (menumpang server luar)
  *
  * Yang diperiksa:
  *  1. Akun biasa tidak melihat panel Pemeliharaan sama sekali.
@@ -14,13 +15,11 @@
 import puppeteer from 'puppeteer-core';
 import { DatabaseSync } from 'node:sqlite';
 import { pakaiBahasaIndonesia } from './helper-bahasa.mjs';
+import { siapkanServer, cariChrome } from './server-uji.mjs';
 
-const BASE = process.argv[2] || 'http://127.0.0.1:8787';
-const CHROME = process.env.CHROME;
-if (!CHROME) {
-  console.error('Setel CHROME=/path/ke/chrome');
-  process.exit(2);
-}
+const srv = await siapkanServer(process.argv[2]);
+const BASE = srv.baseUrl;
+const CHROME = cariChrome();
 
 const stamp = Date.now().toString(36);
 const email = `maint-${stamp}@contoh.id`;
@@ -178,6 +177,7 @@ try {
   cek('uji selesai tanpa lemparan', false, err.message);
 } finally {
   await browser.close();
+  await srv.matikan();
 }
 
 console.log(hasil.join('\n'));

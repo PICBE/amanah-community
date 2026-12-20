@@ -1,8 +1,8 @@
 /* Uji pemilih konteks aktif (organisasi + unit) di browser sungguhan.
  *
- * Jalankan server dev dulu di port lain, lalu:
- *   CHROME=/opt/hefesto/navegador/chromium-1259/chrome-linux-arm64/chrome \
- *   node tests/e2e/pemilih-konteks.mjs http://127.0.0.1:8788
+ * Mandiri: uji ini menyalakan server dev sendiri di port bebas lalu mematikannya.
+ *   node tests/e2e/pemilih-konteks.mjs                 (server dibuat otomatis)
+ *   node tests/e2e/pemilih-konteks.mjs <url>           (menumpang server luar)
  *
  * Yang diperiksa:
  *  1. Pengguna baru tanpa unit: bar konteks tersembunyi.
@@ -29,13 +29,11 @@
  */
 import puppeteer from 'puppeteer-core';
 import { pakaiBahasaIndonesia } from './helper-bahasa.mjs';
+import { siapkanServer, cariChrome } from './server-uji.mjs';
 
-const BASE = process.argv[2] || 'http://127.0.0.1:8788';
-const CHROME = process.env.CHROME;
-if (!CHROME) {
-  console.error('Setel CHROME=/path/ke/chrome');
-  process.exit(2);
-}
+const srv = await siapkanServer(process.argv[2]);
+const BASE = srv.baseUrl;
+const CHROME = cariChrome();
 
 const stamp = Date.now().toString(36);
 const email = `konteks-${stamp}@contoh.id`;
@@ -226,6 +224,7 @@ try {
   cek('tidak ada galat konsol tak terduga', takTerduga.length === 0, takTerduga.join(' ; '));
 } finally {
   await browser.close();
+  await srv.matikan();
 }
 
 console.log(hasil.join('\n'));

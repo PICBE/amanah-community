@@ -21,6 +21,13 @@ const state = {
   notifFilter: 'unread',
   preferences: { platformNotifications: true, prayerReminders: true, organizationNotifications: true },
   orgNotifications: [],
+  // Panel pengelola organisasi (ADR 0002 Fase 5): ringkasan organisasi yang
+  // dikelola akun ini beserta anggotanya. `orgAdminLoaded` mencegah panel
+  // menembak server berulang kali pada setiap renderView().
+  orgAdmin: null,
+  orgAdminOrgId: null,
+  orgAdminLoaded: false,
+  orgAdminLoadPromise: null,
   orgUnreadCount: 0,
   orgAuthorized: [],
   orgPanelOrgId: null,
@@ -34,6 +41,9 @@ const state = {
   // pilihan yang bukan milik pengguna, jadi menyimpan id di sini tidak
   // memberi akses tambahan apa pun.
   currentContext: { organizationId: null, unitId: null },
+  // Izin tingkat organisasi per organisasi: { [organizationId]: [kode izin] }.
+  // Server mengirimnya di /auth/me; dipakai untuk memutuskan tombol backup.
+  organizationPermissions: {},
   canNotifyPlatform: false,
   canMaintainPlatform: false,
   isPlatformStaff: false,
@@ -45,7 +55,7 @@ const state = {
   unitAccess: {},
   membersUnitId: null,
   membersData: [],
-  invitationsData: []
+  invitationsData: [],
 };
 
 // Elemen DOM
@@ -74,6 +84,17 @@ const orgNotifInbox = document.getElementById('org-notif-inbox');
 const orgNotifCount = document.getElementById('org-notif-count');
 const btnOrgNotifReadAll = document.getElementById('btn-org-notif-read-all');
 const orgNotifPanel = document.getElementById('org-notif-panel');
+// Panel pengelola organisasi (ADR 0002 Fase 5).
+const orgAdminPanel = document.getElementById('org-admin-panel');
+const oaOrg = document.getElementById('oa-org');
+const oaUnits = document.getElementById('oa-units');
+const oaManagers = document.getElementById('oa-managers');
+const oaMembers = document.getElementById('oa-members');
+const oaStatus = document.getElementById('org-admin-status');
+const oaAssignForm = document.getElementById('oa-assign-form');
+const oaAssignBlock = document.getElementById('oa-assign-block');
+const oaEmail = document.getElementById('oa-email');
+const oaRole = document.getElementById('oa-role');
 const orgNotifForm = document.getElementById('org-notif-form');
 const onOrg = document.getElementById('on-org');
 const onUnit = document.getElementById('on-unit');
@@ -180,6 +201,10 @@ function wireMembersPanel() {
   }
   if (btnMembersClose) btnMembersClose.addEventListener('click', closeMembersPanel);
   if (acceptInviteForm) acceptInviteForm.addEventListener('submit', acceptInvite);
+
+  // Panel pengelola organisasi (ADR 0002 Fase 5). Satu-satunya tempat formulir
+  // pemberian peran diikat, supaya tidak terpasang dua kali saat render.
+  if (oaAssignForm) oaAssignForm.addEventListener('submit', submitOrganizationRole);
 }
 
 /* ------------------------------------------------------------ bahasa (i18n) */
@@ -486,6 +511,11 @@ async function refreshContextScopedData() {
   await refreshNotifications(true);
   await refreshOrganizationNotifications();
   await loadOrganizationPanel();
+  // Panel pengelola organisasi ikut konteks: organisasi yang sedang dipilih
+  // bisa berbeda dari yang sebelumnya, jadi pemeriksaannya diulang.
+  state.orgAdminLoaded = false;
+  state.orgAdminLoadPromise = null;
+  await loadOrganizationAdminPanel();
 }
 
 /**
@@ -510,6 +540,7 @@ async function loadProfile() {
   state.canNotifyPlatform = Boolean(data.canNotifyPlatform);
   state.canMaintainPlatform = Boolean(data.canMaintainPlatform);
   state.isPlatformStaff = Boolean(data.isPlatformStaff);
+  state.organizationPermissions = data.organizationPermissions || {};
 
   renderBirthDate();
 
@@ -523,6 +554,16 @@ async function loadProfile() {
   } catch (e) {
     state.organizations = [];
   }
+
+  // Kedua panel organisasi menyimpan hasil pemeriksaannya per sesi, dan
+  // pemeriksaan itu bergantung pada daftar organisasi di atas. Tanpa
+  // pengosongan di sini, organisasi yang BARU dibuat (alur «buat unit
+  // pertama» memanggil loadProfile() lagi) tidak pernah diperiksa: panel
+  // siaran dan panel pengelola tetap tertutup sampai halaman dimuat ulang.
+  state.orgPanelLoaded = false;
+  state.orgPanelLoadPromise = null;
+  state.orgAdminLoaded = false;
+  state.orgAdminLoadPromise = null;
 
   // Konteks aktif harus ditetapkan SEBELUM renderView(): beberapa bagian layar
   // memakai contextQuery(), dan preferensi tersimpan yang sudah tidak sah
@@ -538,6 +579,10 @@ async function loadProfile() {
   // bagian notifikasi platform tetap berjalan seperti biasa.
   await refreshOrganizationNotifications();
   await loadOrganizationPanel();
+  // Panel pengelola organisasi memakai endpoint organisasi sendiri, bukan
+  // data yang sudah ada di layar: izinnya ditanyakan ke server sekali per sesi.
+  await loadOrganizationAdminPanel();
+  // Bantuan & Masukan: tersedia untuk setiap akun yang masuk, tidak butuh izin
 }
 
 function renderBirthDate() {
@@ -613,16 +658,28 @@ function renderView() {
     platformPanel.classList.add('hidden');
   }
 
-  // Aktifkan / nonaktifkan tombol backup sesuai sesi saat ini
+  // Aktifkan / nonaktifkan tombol backup sesuai sesi DAN izin organisasi.
+  // Sejak ADR 0002 Fase 4 backup adalah tindakan tingkat organisasi yang hanya
+  // dipegang pengelola organisasi (ORG_OWNER). Menyalakan tombol untuk semua
+  // pengguna yang login hanya membuat mereka menabrak 403.
   try {
     const backupBtnExport = document.getElementById('btn-backup-export');
     const backupBtnImport = document.getElementById('btn-backup-import');
     const backupBtnShare = document.getElementById('btn-backup-share');
     if (backupBtnExport) {
-      const enabled = !!state.token;
-      backupBtnExport.disabled = !enabled;
-      backupBtnImport.disabled = !enabled;
-      backupBtnShare.disabled = !enabled;
+      const canExport = canOrganization('organization:backup:export');
+      const canImport = canOrganization('organization:backup:import');
+      backupBtnExport.disabled = !canExport;
+      backupBtnShare.disabled = !canExport;
+      backupBtnImport.disabled = !canImport;
+      // Tanpa izin ekspor, blok ekspor dijelaskan alasannya — bukan tombol mati
+      // tanpa sebab yang terlihat.
+      const exportHint = document.getElementById('backup-export-hint');
+      if (exportHint) {
+        const showHint = Boolean(state.token) && (!canExport || !canImport);
+        exportHint.classList.toggle('hidden', !showHint);
+        exportHint.textContent = showHint ? t('backup.noPermission') : '';
+      }
     }
   } catch {}
 }
@@ -643,6 +700,16 @@ function logout() {
   state.orgPanelLoaded = false;
   state.orgPanelLoadPromise = null;
   state.isNotifier = false;
+  // Izin organisasi ikut dihapus: kalau tidak, akun berikutnya di perangkat
+  // yang sama bisa melihat tombol backup menyala dari sesi sebelumnya.
+  state.organizationPermissions = {};
+  // Panel pengelola organisasi ikut dimatikan: memuat daftar anggota milik
+  // organisasi orang lain di perangkat yang sama adalah kebocoran, bukan sisa
+  // tampilan.
+  state.orgAdmin = null;
+  state.orgAdminOrgId = null;
+  state.orgAdminLoaded = false;
+  state.orgAdminLoadPromise = null;
   localStorage.removeItem('amanah_token');
   renderView();
 }
@@ -907,6 +974,233 @@ function renderOrgHistory(list) {
         : ''}
     </div>
   `).join('');
+}
+
+/* ==============================================================
+ * PANEL PENGELOLA ORGANISASI (ADR 0002 Fase 5)
+ *
+ * Sumber kebenaran tetap server: klien hanya menanyakan `GET
+ * /api/organization/me` dan `GET /api/organization/members`. Bila akun tidak
+ * memegang `organization:member:view` pada organisasi mana pun, keduanya
+ * menjawab 403 dan panel tetap tertutup — jadi panel ini tidak pernah menjadi
+ * tombol yang berakhir dengan penolakan. Memegang peran OWNER di satu unit
+ * sengaja TIDAK membuka panel ini (ADR 0002 Fase 2).
+ * ============================================================== */
+
+/** Nama yang enak dibaca untuk peran organisasi (kode apa adanya bila asing). */
+const ORG_ROLE_LABEL_KEY = {
+  ORG_OWNER: 'orgAdmin.roleOwner',
+  ORG_TREASURER: 'orgAdmin.roleTreasurer',
+  ORG_AUDITOR: 'orgAdmin.roleAuditor'
+};
+
+function orgRoleLabel(code) {
+  const key = ORG_ROLE_LABEL_KEY[code];
+  const label = key ? t(key) : '';
+  return label && label !== key ? label : (code || '');
+}
+
+function renderOrganizationAdminPanel() {
+  if (!orgAdminPanel) return;
+  orgAdminPanel.classList.toggle('hidden', !state.orgAdmin);
+}
+
+/**
+ * Muat ringkasan organisasi yang dikelola akun ini. Satu pemeriksaan per sesi:
+ * kandidat diambil dari organisasi yang sudah dikenal klien (`state.organizations`
+ * untuk pemilih unit dan `state.orgAuthorized` dari panel siaran), lalu yang
+ * menjawab 200 dipakai. Tidak ada organisasi yang menjawab 200 → panel tertutup.
+ */
+async function loadOrganizationAdminPanel(force = false) {
+  if (!orgAdminPanel) return;
+  if (state.orgAdminLoaded && !force) {
+    renderOrganizationAdminPanel();
+    return;
+  }
+  // Janji lama hanya dipakai ulang bila pemuatannya belum selesai. Setelah
+  // selesai janji itu tetap "resolved", dan dulu ia tidak pernah dikosongkan:
+  // setiap `loadOrganizationAdminPanel(true)` (setelah memberi/mencabut peran)
+  // langsung mengembalikan hasil lama, sehingga daftar pengelola tidak pernah
+  // disegarkan sampai halaman dimuat ulang.
+  if (state.orgAdminLoadPromise && !state.orgAdminLoaded) return state.orgAdminLoadPromise;
+  if (state.orgAdminLoadPromise) state.orgAdminLoadPromise = null;
+
+  state.orgAdminLoadPromise = (async () => {
+    const kandidatIds = [
+      ...(state.orgAdminOrgId ? [state.orgAdminOrgId] : []),
+      ...(state.orgAuthorized || []).map(o => o.id),
+      ...(state.organizations || []).map(o => o.id || o.organization_id)
+    ].filter(Boolean);
+
+    for (const orgId of [...new Set(kandidatIds)]) {
+      try {
+        const summary = await apiRequest(
+          `/organization/me?organization_id=${encodeURIComponent(orgId)}`
+        );
+        const members = await apiRequest(
+          `/organization/members?organization_id=${encodeURIComponent(orgId)}`
+        );
+        state.orgAdminOrgId = orgId;
+        state.orgAdmin = { summary, members };
+        state.orgAdminLoaded = true;
+        renderOrganizationAdminPanel();
+        renderOrgAdmin();
+        return;
+      } catch (err) {
+        if (err && err.status === 403) continue; // bukan pengelola organisasi ini
+        if (err && err.status === 401) break;    // sesi habis: jangan lanjut
+        console.warn('Gagal memuat data pengelola organisasi', err);
+        state.orgAdminLoaded = false;
+        state.orgAdminLoadPromise = null;
+        renderOrganizationAdminPanel();
+        return;
+      }
+    }
+    // Tidak ada satu pun organisasi yang boleh dikelola: pastikan panel mati,
+    // termasuk bila sebelumnya sempat tampil di sesi lain.
+    state.orgAdmin = null;
+    state.orgAdminLoaded = true;
+    renderOrganizationAdminPanel();
+  })();
+  return state.orgAdminLoadPromise;
+}
+
+function renderOrgAdmin() {
+  const data = state.orgAdmin;
+  if (!orgAdminPanel || !data) return;
+  const { summary, members } = data;
+  const org = summary.organization || {};
+  const daftarPeran = summary.assignableRoles || [];
+
+  // Pemilih organisasi menampilkan organisasi yang sedang dikelola. Panel ini
+  // hanya memuat satu organisasi per sesi (yang pertama kali menjawab 200);
+  // akun dengan beberapa organisasi menggantinya lewat pemilih konteks.
+  if (oaOrg) {
+    oaOrg.innerHTML = `<option value="${escapeAttr(org.id)}">${escapeHtml(org.name || org.code || org.id)}</option>`;
+    oaOrg.value = org.id;
+  }
+
+  if (oaUnits) {
+    const units = summary.units || [];
+    oaUnits.innerHTML = units.length
+      ? units.map(u => `<li>
+          <span>${escapeHtml(u.name || u.code || u.id)}</span>
+          <span class="org-admin-count">${escapeHtml(t('orgAdmin.unitMembers', { count: u.memberCount ?? 0 }))}</span>
+        </li>`).join('')
+      : `<li class="text-muted small">${escapeHtml(t('orgAdmin.noUnits'))}</li>`;
+  }
+
+  const baris = members?.members || [];
+  if (oaManagers) {
+    const pengelola = baris.filter(m => (m.organizationRoles || []).length > 0);
+    oaManagers.innerHTML = pengelola.length
+      ? pengelola.map(m => `<li>
+          <span>${escapeHtml(m.fullName || m.email || m.userId)}</span>
+          <span class="org-admin-count">${escapeHtml((m.organizationRoles || []).map(r => orgRoleLabel(r.roleCode || r.code)).join(', '))}</span>
+        </li>`).join('')
+      : `<li class="text-muted small">${escapeHtml(t('orgAdmin.noManagers'))}</li>`;
+  }
+
+  // Peran yang bisa diberikan datang dari server (`assignableRoles`), jadi
+  // peran baru di seed langsung muncul tanpa mengubah JS.
+  if (oaRole) {
+    oaRole.innerHTML = daftarPeran
+      .map(r => `<option value="${escapeAttr(r.code)}">${escapeHtml(orgRoleLabel(r.code) || r.name || r.code)}</option>`)
+      .join('');
+  }
+  // Tanpa izin `organization:role:assign`, formulir pemberian peran disembunyikan
+  // (pengelola dengan izin baca saja tetap bisa melihat daftar anggotanya).
+  const bolehBeriPeran = Boolean(members?.canAssignRoles);
+  if (oaAssignBlock) oaAssignBlock.classList.toggle('hidden', !bolehBeriPeran);
+
+  if (oaMembers) {
+    if (!baris.length) {
+      oaMembers.innerHTML = `<p class="text-muted small">${escapeHtml(t('orgAdmin.membersEmpty'))}</p>`;
+    } else {
+      oaMembers.innerHTML = baris.map(m => {
+        const peranOrg = (m.organizationRoles || []).map(r => r.roleCode || r.code).filter(Boolean);
+        const unitTeks = (m.units || [])
+          .map(u => `${u.unitName || u.unitCode || u.unitId}${u.roleCode ? ' · ' + roleLabel(u.roleCode) : ''}`)
+          .join(', ');
+        // Pencabutan hanya untuk peran organisasi, dan hanya bila ia punya
+        // peran itu: tombol tanpa kemungkinan 404 lebih jujur.
+        const tombolCabut = bolehBeriPeran && peranOrg.length
+          ? peranOrg.map(kode => `<button type="button" class="btn btn-ghost btn-sm oa-revoke"
+                data-user="${escapeAttr(m.userId)}"
+                data-role="${escapeAttr(kode)}"
+                data-label="${escapeAttr(m.fullName || m.email || m.userId)}">${escapeHtml(t('orgAdmin.revoke', { role: orgRoleLabel(kode) }))}</button>`).join('')
+          : '';
+        return `<div class="org-admin-member">
+          <div class="notif-item-head">
+            <strong>${escapeHtml(m.fullName || m.email || m.userId)}</strong>
+            ${peranOrg.length
+              ? `<span class="org-admin-badge">${escapeHtml(peranOrg.map(orgRoleLabel).join(', '))}</span>`
+              : ''}
+          </div>
+          <p class="text-muted small">${escapeHtml(m.email || '')}${unitTeks ? ' &bull; ' + escapeHtml(unitTeks) : ''}</p>
+          ${tombolCabut ? `<div class="org-admin-member-actions">${tombolCabut}</div>` : ''}
+        </div>`;
+      }).join('');
+
+      oaMembers.querySelectorAll('.oa-revoke').forEach(btn => {
+        btn.addEventListener('click', () => revokeOrganizationRole(btn));
+      });
+    }
+  }
+}
+
+async function submitOrganizationRole(event) {
+  event.preventDefault();
+  const orgId = state.orgAdmin?.summary?.organization?.id || state.orgAdminOrgId;
+  if (!orgId) return;
+  const email = (oaEmail?.value || '').trim();
+  const roleCode = oaRole?.value;
+  if (!email || !roleCode) return;
+
+  const submitBtn = oaAssignForm?.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
+  try {
+    const hasil = await apiRequest('/organization/roles', 'POST', {
+      organizationId: orgId,
+      roleCode,
+      email
+    });
+    setPanelStatus(
+      oaStatus,
+      hasil.status === 'EXISTS'
+        ? t('orgAdmin.assignExists', { email, role: orgRoleLabel(roleCode) })
+        : t('orgAdmin.assignOk', { email, role: orgRoleLabel(roleCode) }),
+      'success'
+    );
+    if (oaAssignForm) oaAssignForm.reset();
+    await loadOrganizationAdminPanel(true);
+  } catch (err) {
+    setPanelStatus(oaStatus, err.message, 'error');
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
+async function revokeOrganizationRole(btn) {
+  const orgId = state.orgAdmin?.summary?.organization?.id || state.orgAdminOrgId;
+  if (!orgId) return;
+  const userId = btn.dataset.user;
+  const roleCode = btn.dataset.role;
+  const label = btn.dataset.label || userId;
+  btn.disabled = true;
+  try {
+    await apiRequest('/organization/roles', 'DELETE', {
+      organizationId: orgId,
+      roleCode,
+      userId
+    });
+    setPanelStatus(oaStatus, t('orgAdmin.revokeOk', { email: label, role: orgRoleLabel(roleCode) }), 'success');
+    await loadOrganizationAdminPanel(true);
+  } catch (err) {
+    // 409 = ORG_OWNER terakhir; pesannya sudah menjelaskan dari server.
+    setPanelStatus(oaStatus, err.message, 'error');
+    btn.disabled = false;
+  }
 }
 
 async function submitOrgNotification(event) {
@@ -1721,6 +2015,7 @@ if (btnTestPush) {
   btnTestPush.addEventListener('click', sendMaintenanceTestPush);
 }
 
+
 // Pesan dari service worker saat notifikasi push diklik / diterima.
 // Jenis push menentukan lonceng mana yang disegarkan: pengumuman organisasi
 // tidak boleh memicu permintaan /user/notifications dan sebaliknya.
@@ -1792,6 +2087,19 @@ function unitPermissions(unitId) {
 
 function can(unitId, permission) {
   return unitPermissions(unitId).includes(permission);
+}
+
+/**
+ * Izin tingkat ORGANISASI pada konteks aktif (ADR 0002 Fase 4). Sumbernya
+ * `organizationPermissions` dari `/auth/me`, jadi ini cermin dari keputusan
+ * server — bukan tebakan dari nama peran. Hanya berlaku bila ada organisasi
+ * aktif; endpoint per unit tidak boleh memakainya.
+ */
+function canOrganization(permission) {
+  const { organizationId } = state.currentContext || {};
+  if (!organizationId) return false;
+  const list = state.organizationPermissions?.[organizationId];
+  return Array.isArray(list) && list.includes(permission);
 }
 
 /**
@@ -2073,7 +2381,17 @@ async function handleBackupExport() {
     return;
   }
   try {
-    const backup = await apiRequest('/user/backup/export', 'POST', { password: pw });
+    // Sejak ADR 0002 Fase 4 backup adalah tindakan TINGKAT ORGANISASI, jadi
+    // organisasi aktif harus ikut dikirim secara eksplisit. Tanpa ini server
+    // tidak tahu organisasi mana yang dimaksud dan menolak dengan 403 —
+    // terutama untuk pengelola organisasi yang bukan anggota unit mana pun,
+    // yang tidak punya unit bawaan untuk ditebak.
+    const { organizationId, unitId } = state.currentContext || {};
+    const backup = await apiRequest('/user/backup/export', 'POST', {
+      password: pw,
+      ...(organizationId ? { organizationId } : {}),
+      ...(unitId ? { unitId } : {})
+    });
     const blob = new Blob([backup], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2112,7 +2430,15 @@ async function handleBackupImport() {
       return;
     }
     try {
-      const result = await apiRequest('/user/backup/import', 'POST', { backup: payload, password: pw });
+      // Impor menggantikan data SELURUH organisasi (ADR 0002 Fase 4), jadi
+      // organisasi aktif ikut dikirim seperti pada ekspor.
+      const { organizationId, unitId } = state.currentContext || {};
+      const result = await apiRequest('/user/backup/import', 'POST', {
+        backup: payload,
+        password: pw,
+        ...(organizationId ? { organizationId } : {}),
+        ...(unitId ? { unitId } : {})
+      });
       const jumlahBaris = result?.imported ?? 0;
       const jumlahTabel = result?.tables?.length ?? 0;
       statusEl.textContent = t('msg.backupImported', { rows: jumlahBaris, tables: jumlahTabel });
@@ -2141,7 +2467,16 @@ async function handleBackupShare() {
     return;
   }
   try {
-    const backup = await apiRequest('/api/user/backup/export', 'POST', { password: pw });
+    // Jalur ini dulu memakai '/api/user/backup/export' padahal `apiRequest()`
+    // sudah menambahkan `API_BASE` ('/api'), jadi permintaannya jatuh ke
+    // /api/api/user/backup/export dan selalu 404. Sekarang sama dengan ekspor:
+    // jalur relatif + konteks organisasi (ADR 0002 Fase 4).
+    const { organizationId, unitId } = state.currentContext || {};
+    const backup = await apiRequest('/user/backup/export', 'POST', {
+      password: pw,
+      ...(organizationId ? { organizationId } : {}),
+      ...(unitId ? { unitId } : {})
+    });
     const blob = new Blob([backup], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     await navigator.share({
@@ -2159,30 +2494,17 @@ async function handleBackupShare() {
   }
 }
 
-// Tunggu login sebelum tombol aktif
+// Tombol backup tidak lagi dinyalakan hanya karena ada token: sejak ADR 0002
+// Fase 4 izinnya tingkat organisasi, jadi keadaannya ditetapkan renderView()
+// lewat canOrganization(). Di sini cukup memasang listener-nya.
 document.addEventListener('DOMContentLoaded', () => {
   const backupBtnExport = document.getElementById('btn-backup-export');
   const backupBtnImport = document.getElementById('btn-backup-import');
   const backupBtnShare = document.getElementById('btn-backup-share');
 
-  // Enable tombol backup saat pengguna sudah login (ada token)
-  function toggleBackupButtons(enabled) {
-    backupBtnExport.disabled = !enabled;
-    backupBtnImport.disabled = !enabled;
-    backupBtnShare.disabled = !enabled;
-  }
-
-  // Terapkan saat token berubah
-  function checkAuth() {
-    toggleBackupButtons(!!state.token);
-  }
-
-  // Register listener dari state manager (jika ada) atau cek langsung
-  checkAuth();
-
-  backupBtnExport.addEventListener('click', handleBackupExport);
-  backupBtnImport.addEventListener('click', handleBackupImport);
-  backupBtnShare.addEventListener('click', handleBackupShare);
+  if (backupBtnExport) backupBtnExport.addEventListener('click', handleBackupExport);
+  if (backupBtnImport) backupBtnImport.addEventListener('click', handleBackupImport);
+  if (backupBtnShare) backupBtnShare.addEventListener('click', handleBackupShare);
 });
 
 // Inisialisasi awal
