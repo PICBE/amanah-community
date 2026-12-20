@@ -20,9 +20,34 @@ menyemprot banyak akun sekaligus. Pembatas ini **memperlambat**, bukan mengunci.
 | Jeda berikutnya | berlipat dua: 15 → 30 → 60 menit, **dibatasi 1 jam** |
 | Reset | login berhasil menghapus penghitung dan menurunkan tingkat jeda |
 | Jawaban saat ditahan | HTTP **429**, header `Retry-After`, body berisi `retryAfterSeconds` |
+| Retensi baris | `LOGIN_ATTEMPT_RETENTION_HOURS` (bawaan **24**, batas atas 168 jam) |
 
 Nilai env yang tidak masuk akal (kosong, `abc`, `0`, negatif, `NaN`, `Infinity`)
-jatuh ke nilai bawaan; lihat `resolveLoginMaxAttempts()` dan `resolveLoginWindowMinutes()`.
+jatuh ke nilai bawaan; lihat `resolveLoginMaxAttempts()`, `resolveLoginWindowMinutes()`,
+dan `resolveLoginRetentionHours()`.
+
+Retensi dipakai **saat baris dibuat**, dengan rumus yang diambil dari ujung paling
+akhir antara jeda dan jendela:
+
+```
+expires_at = max(blocked_until, window_started_at + jendela) + retensi
+```
+
+Karena retensi tidak pernah nol (nilai 0, negatif, atau pecahan di bawah 1 jam jatuh
+ke bawaan), **`expires_at` tidak mungkin lebih kecil daripada `blocked_until`**. Jeda
+yang masih berlaku selalu hidup lebih lama daripada barisnya, jadi `cleanup()` tidak
+dapat mengosongkan jeda lebih awal. Batas bawah retensi yang jelas adalah **1 jam**
+(`resolvePositiveInt()`, `Math.floor`, minimum 1), batas atasnya 168 jam.
+
+Retensi juga dipakai saat baris ditulis ulang, jadi memperkecil env hanya berpengaruh
+pada baris **baru**; penghitung yang sedang menahan seseorang tetap berlaku sampai
+waktunya habis.
+
+Invariant di atas diuji dengan angka, bukan dengan argumen:
+`tests/unit/login-attempts-invariant.test.js` menjalankan tiga nilai retensi
+(minimum 1 jam, bawaan 24 jam, maksimum 168 jam) pada jeda yang lebih panjang daripada
+jendela, lalu memastikan `expires_at >= blocked_until` dan `cleanup()` tidak membuang
+baris selama jedanya masih berlaku.
 
 ## Dua kunci, dihitung sendiri-sendiri
 
@@ -69,7 +94,10 @@ salah tidak pernah tercatat dalam bentuk apa pun — ini diuji di
 `tests/unit/login-attempts.test.js`.
 
 Pembersihan: baris dengan `expires_at` lewat dibuang oleh `LoginAttemptService.cleanup()`,
-sehingga tabel tidak tumbuh selamanya.
+sehingga tabel tidak tumbuh selamanya. Pembersihan itu dijalankan **cron harian** worker
+(`workers/index.js` → `scheduled()`, jadwal `crons` di `wrangler.jsonc`), jadi tabel juga
+tidak tumbuh di produksi yang tidak pernah memanggilnya dari kode lain. Cron memakai
+`event.scheduledTime`, bukan jam saat pekerjaan berjalan.
 
 ## Perilaku di antarmuka
 
@@ -87,7 +115,7 @@ versi lama.
 ## Menguji
 
 ```bash
-node --test tests/unit/login-attempts.test.js              # 15 tes, perilaku inti
+node --test tests/unit/login-attempts.test.js              # 17 tes, perilaku inti
 node --test tests/integration/login-pembatas-percobaan.test.js  # 6 tes, tingkat HTTP
 npm test                                                    # seluruh suite
 ```

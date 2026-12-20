@@ -161,6 +161,34 @@ describe('Sprint 1 - Worker Integration Tests', () => {
     assert.equal(units.status, 401);
   });
 
+  it('Cron: scheduled() membuang penghitung login yang sudah kedaluwarsa', async () => {
+    // Satu percobaan gagal supaya tabel login_attempts tidak kosong.
+    await apiCall('/api/auth/register', {
+      method: 'POST',
+      body: { email: 'cron@amanah.org', password: 'passwordRahasia123', fullName: 'cron' }
+    });
+    await apiCall('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'cron@amanah.org', password: 'salahSekali' }
+    });
+    const sebelum = env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts').first().n;
+    assert.ok(sebelum > 0, 'percobaan login harus tercatat');
+
+    // Baris baru saja ditulis: cron tidak boleh membuangnya.
+    const dihapusAwal = await worker.scheduled({ scheduledTime: Date.now() }, env);
+    assert.equal(dihapusAwal, 0);
+    assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts').first().n, sebelum);
+
+    // Tiga hari kemudian semua baris sudah lewat masa berlakunya.
+    const nanti = Date.now() + 3 * 86_400_000;
+    const dihapus = await worker.scheduled({ scheduledTime: nanti }, { DB: env.DB });
+    assert.ok(dihapus > 0, 'cron harus melaporkan jumlah baris yang dibuang');
+    assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts').first().n, 0);
+
+    // Tanpa D1 terikat (mis. dipanggil di lokal) cron diam saja, bukan melempar.
+    assert.equal(await worker.scheduled({ scheduledTime: nanti }, {}), undefined);
+  });
+
   it('Security: Menolak akses API terlindungi tanpa token valid', async () => {
     const res = await apiCall('/api/auth/me', {
       headers: { Authorization: 'Bearer token-ngawur' }

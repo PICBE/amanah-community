@@ -23,6 +23,12 @@
     "ENVIRONMENT": "development",
     "SESSION_TTL_DAYS": 30,
     "LOGIN_MAX_ATTEMPTS": 5,
-    "LOGIN_WINDOW_MINUTES": 15
+    "LOGIN_WINDOW_MINUTES": 15,
+    "LOGIN_ATTEMPT_RETENTION_HOURS": 24
+  },
+  // Sekali sehari: membuang baris `login_attempts` yang sudah lewat masa
+  // berlakunya. Pemeliharaan kecil, tidak menyentuh data pengguna lain.
+  "triggers": {
+    "crons": ["17 3 * * *"]
   }
 }

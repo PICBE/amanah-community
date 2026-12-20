@@ -107,11 +107,21 @@ try {
 
   cek('panel Pemeliharaan muncul untuk PLATFORM_SUPPORT', true);
 
-  // Tab Diagnostik: empat kartu dari server.
+  // Tab Diagnostik: lima kartu dari server (Server, Saluran Push, Data,
+  // Keamanan Login, Jangkauan).
   const kartu = await page.$$eval('#maintenance-panel [data-view="diagnostik"] .maint-card h4', (els) =>
     els.map((el) => el.textContent.trim())
   );
-  cek('diagnostik memuat 4 kartu', kartu.length === 4, kartu.join(','));
+  cek('diagnostik memuat 5 kartu', kartu.length === 5, kartu.join(','));
+
+  // Kartu keamanan login hanya boleh menampilkan angka + penjelasan, tanpa
+  // email/IP (tabelnya memang menyimpan hash, bukan identifier).
+  const keamananLogin = await page.$$eval(
+    '#maintenance-panel [data-view="diagnostik"] .maint-card',
+    (els) => els.find((el) => /Keamanan Login/.test(el.textContent))?.textContent || ''
+  );
+  cek('kartu Keamanan Login menampilkan dua penghitung', /Penghitung aktif/.test(keamananLogin) && /Sedang ditahan/.test(keamananLogin));
+  cek('kartu Keamanan Login tidak membocorkan email/IP', !/@contoh|@amanah|\d+\.\d+\.\d+\.\d+/.test(keamananLogin));
 
   const sidikJari = await page.$eval('#maintenance-panel [data-view="diagnostik"]', (el) => el.textContent);
   cek('diagnostik menampilkan sidik jari kunci VAPID', /Sidik jari/.test(sidikJari));
