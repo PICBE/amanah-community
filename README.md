@@ -113,7 +113,9 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 - [`docs/white-paper/white-paper-v1.1.zh-Hans.md`](docs/white-paper/white-paper-v1.1.zh-Hans.md) — White Paper v1.1, 简体中文
 - [`docs/white-paper/white-paper-v1.0-rekonstruksi.md`](docs/white-paper/white-paper-v1.0-rekonstruksi.md) — White Paper Edisi 1.0, direkonstruksi dari PDF dengan status implementasi per bagian
 - [`docs/deployment/domain-plan.md`](docs/deployment/domain-plan.md) — rencana domain tanpa deployment
+- [`docs/deployment/landing-page.md`](docs/deployment/landing-page.md) — rencana menerbitkan halaman statis [`site/`](site/) di `amanah-community.com` (Cloudflare), **belum dideploy**
 - [`docs/security/sesi-dan-token.md`](docs/security/sesi-dan-token.md) — mekanisme sesi yang benar-benar ada
+- [`docs/security/exa-integration.md`](docs/security/exa-integration.md) — rencana integrasi Exa Search (rute `/api/exa/search`): cache, rate limit, batas biaya. **Rencana, belum ada kode.**
 - [`docs/security/lupa-password.md`](docs/security/lupa-password.md) — rancangan pemulihan kata sandi yang **belum** dibuat, beserta prasyaratnya
 - [`docs/security/pembatas-percobaan-login.md`](docs/security/pembatas-percobaan-login.md) — pembatas percobaan login: batas, jeda bertingkat, dua kunci (identifier + IP), dan apa yang sengaja tidak dilakukan
 - [`docs/oss/claude-for-oss.md`](docs/oss/claude-for-oss.md) — bahan pendaftaran program, terverifikasi
