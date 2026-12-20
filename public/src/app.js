@@ -1690,11 +1690,12 @@ async function openMyReport(reportId, toggle = true) {
 
     supportDetail.innerHTML = `
       <div class="support-detail-head">
-        <h4>${escapeHtml(r.reportNo || '')}</h4>
+        <h4><span class="report-no" dir="ltr">${escapeHtml(r.reportNo || '')}</span></h4>
         <span class="report-tag ${reportStatusClass(r.status)}">${escapeHtml(reportStatusLabel(r.status))}</span>
         <button type="button" class="btn btn-ghost btn-sm" id="btn-support-detail-close">${escapeHtml(t('support.close'))}</button>
       </div>
       <dl class="maint-dl">
+        <dt>${escapeHtml(t('support.reportNo'))}</dt><dd><span class="report-no" dir="ltr">${escapeHtml(r.reportNo || '')}</span></dd>
         <dt>${escapeHtml(t('support.kindLabel'))}</dt><dd>${escapeHtml(reportKindLabel(r.kind))}</dd>
         <dt>${escapeHtml(t('reports.createdAt'))}</dt><dd>${escapeHtml(formatDate(r.createdAt))}</dd>
       </dl>
@@ -1722,7 +1723,7 @@ async function openMyReport(reportId, toggle = true) {
  *
  * `clientKey` dibuat sekali per percobaan kirim dan dipakai ulang bila tombol
  * ditekan lagi setelah gagal: server mengembalikan laporan yang sama
- * alih-alih membuat tiket kedua.
+ * alih-alih membuat laporan kedua.
  */
 async function submitSupportReport(e) {
   if (e) e.preventDefault();
@@ -1911,12 +1912,13 @@ async function openStaffReport(reportId) {
 
     reportsDetail.innerHTML = `
       <div class="support-detail-head">
-        <h4>${escapeHtml(r.reportNo || '')}</h4>
+        <h4><span class="report-no" dir="ltr">${escapeHtml(r.reportNo || '')}</span></h4>
         <span class="report-tag ${reportStatusClass(r.status)}">${escapeHtml(reportStatusLabel(r.status))}</span>
         <button type="button" class="btn btn-ghost btn-sm" id="btn-sd-close">${escapeHtml(t('reports.close'))}</button>
       </div>
 
       <dl class="maint-dl">
+        <dt>${escapeHtml(t('support.reportNo'))}</dt><dd><span class="report-no" dir="ltr">${escapeHtml(r.reportNo || '')}</span></dd>
         <dt>${escapeHtml(t('reports.reporter'))}</dt>
         <dd>${escapeHtml(r.reporter?.fullName || '-')}${r.reporter?.email ? ' &bull; ' + escapeHtml(r.reporter.email) : ''}</dd>
         <dt>${escapeHtml(t('reports.createdAt'))}</dt><dd>${escapeHtml(formatDate(r.createdAt))}</dd>
@@ -2067,6 +2069,14 @@ function renderMaintenanceDiagnostics(s) {
           <dt>${escapeHtml(t('maint.sent24h'))}</dt><dd>${data.sentLast24h ?? 0}</dd>
           <dt>${escapeHtml(t('maint.failed24h'))}</dt><dd>${data.failedLast24h ?? 0}</dd>
         </dl>
+      </div>
+      <div class="maint-card">
+        <h4>${escapeHtml(t('maint.cardLogin'))}</h4>
+        <dl class="maint-dl">
+          <dt>${escapeHtml(t('maint.loginTracked'))}</dt><dd>${data.loginAttemptsTracked ?? 0}</dd>
+          <dt>${escapeHtml(t('maint.loginBlocked'))}</dt><dd>${data.loginAttemptsBlocked ?? 0}</dd>
+        </dl>
+        <p class="text-muted small">${escapeHtml(t('maint.loginHint'))}</p>
       </div>
       <div class="maint-card">
         <h4>${escapeHtml(t('maint.cardReach'))}</h4>
@@ -2974,8 +2984,23 @@ async function handleBackupImport() {
       });
       const jumlahBaris = result?.imported ?? 0;
       const jumlahTabel = result?.tables?.length ?? 0;
-      statusEl.textContent = t('msg.backupImported', { rows: jumlahBaris, tables: jumlahTabel });
-      statusEl.className = 'backup-status success';
+      // Mode merge tidak menimpa baris yang sudah ada. Bila ada yang dilewati,
+      // pengguna harus tahu: tanpa kalimat ini, "Impor selesai" terbaca seolah
+      // seluruh isi file sudah masuk.
+      const dilewati = result?.skippedRows ?? 0;
+      // Pemilik hasil restore bisa berupa akun terkunci (backup dipulihkan di HP
+      // lain, pemiliknya belum masuk di sini). Tanpa peringatan ini pengguna
+      // mengira bisa mengelola organisasi padahal belum ada pemilik aktif.
+      const ownerLocked = result?.ownerLockedIds?.length ?? 0;
+      let pesanImpor = t('msg.backupImported', { rows: jumlahBaris, tables: jumlahTabel });
+      if (dilewati > 0) {
+        pesanImpor += ' ' + t('msg.backupImportedSkipped', { rows: dilewati });
+      }
+      if (ownerLocked > 0) {
+        pesanImpor += ' ' + t('msg.backupOwnerLocked');
+      }
+      statusEl.textContent = pesanImpor;
+      statusEl.className = ownerLocked > 0 ? 'backup-status warning' : 'backup-status success';
       // Reset form
       fileEl.value = '';
       pwEl.value = '';

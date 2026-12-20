@@ -914,6 +914,13 @@ html[dir="rtl"] .member-item-head {
   color: #991b1b;
 }
 
+/* Impor berhasil tetapi ada yang perlu diperhatikan (mis. pemilik organisasi
+   belum aktif di perangkat ini): jangan pakai warna hijau "semua beres". */
+.backup-status.warning {
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .platform-panel {
   border-color: #c7d2fe;
   background: #f8faff;
@@ -1224,6 +1231,14 @@ textarea {
   border: 1px solid var(--border);
   background: #fff;
   white-space: nowrap;
+}
+
+/* Nomor laporan selalu huruf Latin + angka: `unicode-bidi: isolate` menjaga
+   "AC-2026-0001" tetap tersusun kiri→kanan walau berada di antarmuka RTL,
+   dan membiarkannya boleh dipatahkan bila kartu terlalu sempit. */
+.report-no {
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
 }
 
 .report-tag.is-new { border-color: #1d4ed8; color: #1d4ed8; }
