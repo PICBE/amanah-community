@@ -1391,6 +1391,20 @@ textarea {
   font-weight: 600;
 }
 
+/* Kontak pelapor di detail tiket staf: dipisah dari jejak audit di atasnya dan
+   dari isi laporan di bawahnya supaya tidak terbaca sebagai bagian cerita. */
+.report-contact {
+  margin: 0.5rem 0;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border, #e2e8f0);
+  word-break: break-word;
+}
+
+.report-contact dd a {
+  font-weight: 600;
+  margin-inline-end: 0.4rem;
+}
+
 .maint-warning {
   border-left: 3px solid #f59e0b;
   background: #fffbeb;

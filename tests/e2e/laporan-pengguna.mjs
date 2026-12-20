@@ -159,7 +159,19 @@ try {
 
   await daftarDanMasuk(page, emailPelapor, 'Pelapor Biasa');
 
-  cek('akun biasa melihat panel Bantuan & Masukan', !(await tersembunyi(page, '#support-panel')));
+  // El panel se pinta al final de la carga del panel de inicio (después de
+  // varias llamadas a la API), así que se espera a que aparezca en lugar de
+  // leer el DOM en el instante en que el dashboard ya es visible.
+  let panelBantuan = true;
+  try {
+    await page.waitForFunction(
+      () => !document.getElementById('support-panel').classList.contains('hidden'),
+      { timeout: 5000 }
+    );
+  } catch {
+    panelBantuan = false;
+  }
+  cek('akun biasa melihat panel Bantuan & Masukan', panelBantuan && !(await tersembunyi(page, '#support-panel')));
   cek('akun biasa tidak melihat panel Laporan Pengguna', await tersembunyi(page, '#reports-panel'));
 
   // Kiriman terlalu pendek: ditolak di klien, belum menyentuh server.
@@ -173,6 +185,21 @@ try {
   await page.$eval('#sp-body', (el) => { el.value = ''; });
   await page.type('#sp-body', isiLaporan);
   await page.type('#sp-expected', 'Seharusnya muncul notifikasi "tersimpan".');
+
+  // Nomor lokal ditolak di klien: negara tidak ditebak, pelapor diminta
+  // memakai kode negara. Belum ada tiket yang tercipta.
+  await page.type('#sp-contact-phone', '081234567890');
+  await page.click('#btn-support-send');
+  await tunggu(300);
+  const pesanNomor = await page.$eval('#support-status', (el) => el.textContent.trim());
+  cek('nomor tanpa kode negara ditolak di klien', /kode negara/i.test(pesanNomor), pesanNomor);
+  const tiketSebelumKontak = await page.$$eval('#support-list .support-item', (els) => els.length);
+  cek('kiriman yang ditolak tidak membuat tiket', tiketSebelumKontak === 0, `${tiketSebelumKontak} tiket`);
+
+  // Kontak yang sah, ditulis dengan pemisah seperti orang biasa menulisnya.
+  await page.$eval('#sp-contact-phone', (el) => { el.value = ''; });
+  await page.type('#sp-contact-phone', '+62 812-3456-7890');
+  await page.type('#sp-contact-email', emailPelapor);
   await page.click('#btn-support-send');
   await page.waitForFunction(
     () => /AC-\d{4}-\d{4}/.test(document.getElementById('support-status').textContent),
@@ -200,6 +227,11 @@ try {
   );
   const detailSendiri = await page.$eval('#support-detail', (el) => el.textContent);
   cek('detail tiket sendiri terbuka tanpa balasan', detailSendiri.includes(nomorTiket), 'ada detail');
+  cek(
+    'detail pelapor tidak membocorkan kontaknya sendiri',
+    !/6281234567890/.test(detailSendiri),
+    'nomor tidak muncul'
+  );
 
   /* ---------------------------------------------- akun staf */
   const ctxStaf = await browser.createBrowserContext();
@@ -245,6 +277,25 @@ try {
   );
   const detailStaf = await pageStaf.$eval('#reports-detail', (el) => el.textContent);
   cek('detail staf memuat isi laporan pelapor', detailStaf.includes('Tombol simpan'), detailStaf.replace(/\s+/g, ' ').slice(0, 70));
+
+  // Kontak pelapor: hanya staf yang melihatnya, dan hanya nomor yang sah
+  // mendapat tautan WhatsApp.
+  const kontakStaf = await pageStaf.$eval('#reports-detail', (el) => {
+    const wa = el.querySelector('.report-contact a[href^="https://wa.me/"]');
+    const mail = el.querySelector('.report-contact a[href^="mailto:"]');
+    return {
+      wa: wa ? wa.getAttribute('href') : null,
+      mail: mail ? mail.getAttribute('href') : null,
+      teks: el.querySelector('.report-contact')?.textContent || ''
+    };
+  });
+  cek('staf melihat nomor E.164 dirapikan', kontakStaf.teks.includes('+6281234567890'), kontakStaf.teks.replace(/\s+/g, ' ').slice(0, 60));
+  cek('nomor sah mendapat tautan wa.me tanpa tanda +', kontakStaf.wa === 'https://wa.me/6281234567890', kontakStaf.wa || 'null');
+  cek(
+    'email pelapor tampil dengan subjek nomor tiket',
+    Boolean(kontakStaf.mail) && kontakStaf.mail.includes(encodeURIComponent(nomorTiket)),
+    kontakStaf.mail || 'null'
+  );
 
   // Catatan internal tidak boleh pernah sampai ke jalur pelapor.
   const reportId = await pageStaf.evaluate(async (no) => {

@@ -7,6 +7,9 @@ import {
   sanitizeTechContext,
   cleanPagePath,
   normalizePaging,
+  normalizePhoneE164,
+  normalizeContactEmail,
+  whatsappLink,
   REPORT_STATUSES,
   REPORT_NO_ATTEMPTS
 } from '../../src/modules/support/supportReportService.js';
@@ -536,6 +539,113 @@ describe('Bantuan & Masukan: laporan pengguna', () => {
   });
 
   /* -------------------------------------------------------------- lain-lain */
+
+  /* ------------------------------------------------- kontak pelapor (0018) */
+
+  it('kontak pelapor opsional: tersimpan rapi dan hanya terlihat staf', async () => {
+    const budi = await daftar('budi15@amanah.org');
+    const dev = await daftar('dev15@amanah.org');
+    jadikanStaf(dev.userId, 'PLATFORM_OWNER');
+
+    const laporan = await apiCall('/api/reports', {
+      method: 'POST',
+      token: budi.token,
+      body: contoh({ contactPhone: '0062 812-3456-7890', contactEmail: 'budi@amanah.org' })
+    });
+    assert.equal(laporan.status, 201);
+
+    // `00` internasional dan pemisah dibuang; yang tersimpan E.164.
+    const baris = db
+      .prepare('SELECT contact_email, contact_phone FROM support_reports WHERE id = ?')
+      .bind(laporan.data.data.id)
+      .first();
+    assert.equal(baris.contact_phone, '+6281234567890');
+    assert.equal(baris.contact_email, 'budi@amanah.org');
+
+    // Jalur pelapor TIDAK pernah memuat kontak, bahkan miliknya sendiri.
+    const dariPengguna = await apiCall(`/api/reports/${laporan.data.data.id}`, { token: budi.token });
+    assert.doesNotMatch(JSON.stringify(dariPengguna.data), /6281234567890/);
+    assert.equal(dariPengguna.data.data.contact, undefined);
+
+    // Staf melihatnya beserta tautan WhatsApp yang siap diklik.
+    const dariDev = await apiCall(`/api/platform/reports/${laporan.data.data.id}`, { token: dev.token });
+    assert.deepEqual(dariDev.data.data.report.contact, {
+      email: 'budi@amanah.org',
+      phone: '+6281234567890',
+      whatsappUrl: 'https://wa.me/6281234567890'
+    });
+  });
+
+  it('kontak boleh dikosongkan: laporan tetap tersimpan tanpa kontak', async () => {
+    const budi = await daftar('budi16@amanah.org');
+    const dev = await daftar('dev16@amanah.org');
+    jadikanStaf(dev.userId, 'PLATFORM_OWNER');
+
+    const laporan = await apiCall('/api/reports', {
+      method: 'POST',
+      token: budi.token,
+      body: contoh({ contactPhone: '', contactEmail: '   ' })
+    });
+    assert.equal(laporan.status, 201, 'kontak kosong bukan galat');
+
+    const detail = await apiCall(`/api/platform/reports/${laporan.data.data.id}`, { token: dev.token });
+    assert.deepEqual(detail.data.data.report.contact, { email: null, phone: null, whatsappUrl: null });
+  });
+
+  it('nomor lokal dan nomor ngawur ditolak 400, bukan dikonversi diam-diam', async () => {
+    const budi = await daftar('budi17@amanah.org');
+
+    const lokal = await apiCall('/api/reports', {
+      method: 'POST',
+      token: budi.token,
+      body: contoh({ contactPhone: '081234567890' })
+    });
+    assert.equal(lokal.status, 400);
+    assert.match(lokal.data.error, /kode negara/i);
+
+    const ngawur = await apiCall('/api/reports', {
+      method: 'POST',
+      token: budi.token,
+      body: contoh({ contactPhone: 'telepon saya' })
+    });
+    assert.equal(ngawur.status, 400);
+
+    // Tidak ada satu pun laporan yang tercipta dari dua kiriman gagal itu.
+    const jumlah = db
+      .prepare('SELECT COUNT(*) AS n FROM support_reports WHERE user_id = ?')
+      .bind(budi.userId)
+      .first();
+    assert.equal(Number(jumlah.n), 0);
+  });
+
+  it('email kontak yang bentuknya salah ditolak 400', async () => {
+    const budi = await daftar('budi18@amanah.org');
+    const hasil = await apiCall('/api/reports', {
+      method: 'POST',
+      token: budi.token,
+      body: contoh({ contactEmail: 'bukan-email' })
+    });
+    assert.equal(hasil.status, 400);
+    assert.match(hasil.data.error, /email/i);
+  });
+
+  it('normalizePhoneE164 dan whatsappLink: bentuk yang diterima dan ditolak', () => {
+    assert.equal(normalizePhoneE164(null), null);
+    assert.equal(normalizePhoneE164(''), null);
+    assert.equal(normalizePhoneE164('+62 812 3456 7890'), '+6281234567890');
+    assert.equal(normalizePhoneE164('006281234567890'), '+6281234567890');
+    assert.equal(normalizePhoneE164('(+62) 812.3456.7890'), '+6281234567890');
+    assert.throws(() => normalizePhoneE164('0812 3456 7890'), /kode negara/i);
+    assert.throws(() => normalizePhoneE164('+0123456'), /kode negara/i);
+
+    assert.equal(normalizeContactEmail(undefined), null);
+    assert.equal(normalizeContactEmail('  Nama@Contoh.COM '), 'Nama@Contoh.COM');
+    assert.throws(() => normalizeContactEmail('a@b'), /email/i);
+
+    assert.equal(whatsappLink(null), null);
+    assert.equal(whatsappLink('081234567890'), null, 'nomor tak sah tidak diberi tautan');
+    assert.equal(whatsappLink('+6281234567890'), 'https://wa.me/6281234567890');
+  });
 
   it('laporan tidak membawa organization_id dan tidak masuk export backup', async () => {
     const kolom = db.prepare('PRAGMA table_info(support_reports)').all().results.map((c) => c.name);
