@@ -7,6 +7,7 @@ import { PlatformMaintenanceService } from '../src/modules/notifications/platfor
 import { OrganizationNotificationService } from '../src/modules/notifications/organizationNotificationService.js';
 import { OrganizationService } from '../src/modules/organization/organizationService.js';
 import { SupportReportService } from '../src/modules/support/supportReportService.js';
+import { PlatformStaffService } from '../src/modules/platform/platformStaffService.js';
 // Hanya untuk ID kejadian pada galat tak terduga (tidak ada data pengguna).
 import { generateId } from '../src/core/crypto.js';
 import { vapidPublicKeyFromEnv } from '../src/modules/notifications/webpush.js';
@@ -145,6 +146,10 @@ async function handleApiRequest(request, env, url, ctx) {
   // Bantuan & Masukan: laporan pengguna + panel "Laporan Pengguna". Izinnya
   // `platform:reports`, TERPISAH dari `platform:notify`/`platform:maintenance`.
   const supportService = new SupportReportService(db, { env });
+  // Pengelolaan staf platform: memberi/mencabut peran PLATFORM_*. Izin
+  // `platform:staff:grant` dan `platform:staff:revoke` TERPISAH satu sama lain
+  // dan dari notify/maintenance/reports.
+  const platformStaffService = new PlatformStaffService(db, { env });
 
   // CORS & Security Headers
   const baseHeaders = {
@@ -1142,6 +1147,46 @@ async function handleApiRequest(request, env, url, ctx) {
       }
 
       return jsonResponse({ success: false, error: 'Rute laporan tidak dikenal' }, 404, baseHeaders);
+    }
+
+    /* ------------------------------------------------- Staf platform (grant/revoke) */
+    // Dua izin terpisah: `platform:staff:grant` untuk memberi, `platform:staff:revoke`
+    // untuk mencabut. Daftar staf boleh dibaca oleh pemegang salah satunya.
+    if (url.pathname === '/api/platform/staff' && request.method === 'GET') {
+      if (!platformStaffService.canGrant(session.user.id) && !platformStaffService.canRevoke(session.user.id)) {
+        return jsonResponse(
+          { success: false, error: 'Izin pengelolaan staf platform tidak dimiliki akun ini' },
+          403,
+          baseHeaders
+        );
+      }
+      return jsonResponse({ success: true, data: platformStaffService.list() }, 200, baseHeaders);
+    }
+
+    if (url.pathname === '/api/platform/staff' && request.method === 'POST') {
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+      const data = platformStaffService.grant(session.user.id, body.data.userId, {
+        roleCode: body.data.roleCode,
+        confirmEmail: body.data.confirmEmail,
+        reason: body.data.reason,
+        ip: request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || null,
+        ua: request.headers.get('user-agent') || null
+      });
+      return jsonResponse({ success: true, data }, 201, baseHeaders);
+    }
+
+    const staffMatch = url.pathname.match(/^\/api\/platform\/staff\/([^/]+)$/);
+    if (staffMatch && request.method === 'DELETE') {
+      const targetUserId = decodeURIComponent(staffMatch[1]);
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+      const data = platformStaffService.revoke(session.user.id, targetUserId, body.data.roleCode, {
+        reason: body.data.reason,
+        ip: request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || null,
+        ua: request.headers.get('user-agent') || null
+      });
+      return jsonResponse({ success: true, data }, 200, baseHeaders);
     }
 
     /* ------------------------------------------------- Pemeliharaan platform */
