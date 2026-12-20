@@ -30,6 +30,7 @@ Fitur berikut ada di kode dan tercakup oleh tes otomatis:
 - **Backup dan pemulihan per organisasi.** Isi backup tidak memuat hash password, token, atau kunci VAPID.
 - **Notifikasi platform dan Web Push.** Notifikasi lintas unit dengan pengaturan rentang usia penerima.
 - **Panel pemeliharaan platform.** Pengumuman pemeliharaan dengan auto-hide.
+- **Bantuan & Masukan.** Laporan pengguna bernomor (`AC-<tahun>-<nnnn>`), balasan publik dan catatan internal staf, plus panel «Laporan Pengguna». Kontraknya di [`docs/BANTUAN-DAN-LAPORAN.md`](docs/BANTUAN-DAN-LAPORAN.md).
 - **Antarmuka empat bahasa.** Bahasa Indonesia, Inggris, Arab (tata letak RTL), dan Mandarin Sederhana (`zh-Hans`).
 - **PWA.** Service worker shell offline, manifest, dan ikon. API tidak pernah di-cache.
 
@@ -104,7 +105,12 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 
 - [`docs/identitas-proyek.md`](docs/identitas-proyek.md) — teks identitas resmi dalam empat bahasa
 - [`docs/dukungan-bahasa.md`](docs/dukungan-bahasa.md) — cara kerja i18n dan cara memverifikasinya
-- [`docs/BANTUAN-DAN-LAPORAN.md`](docs/BANTUAN-DAN-LAPORAN.md) — modul Bantuan & Masukan: alur laporan, status, nomor tiket, dan kode error
+- [`docs/BANTUAN-DAN-LAPORAN.md`](docs/BANTUAN-DAN-LAPORAN.md) — modul Bantuan & Masukan: alur laporan, status, nomor laporan `AC-<tahun>-<nnnn>`, dan kode error
+- [`docs/white-paper/README.md`](docs/white-paper/README.md) — Indeks White Paper v1.1 dalam empat bahasa (rujukan utama ke semua versi bahasa)
+- [`docs/white-paper/white-paper-v1.1.id.md`](docs/white-paper/white-paper-v1.1.id.md) — White Paper v1.1, Bahasa Indonesia (rujukan utama)
+- [`docs/white-paper/white-paper-v1.1.en.md`](docs/white-paper/white-paper-v1.1.en.md) — White Paper v1.1, English
+- [`docs/white-paper/white-paper-v1.1.ar.md`](docs/white-paper/white-paper-v1.1.ar.md) — White Paper v1.1, العربية
+- [`docs/white-paper/white-paper-v1.1.zh-Hans.md`](docs/white-paper/white-paper-v1.1.zh-Hans.md) — White Paper v1.1, 简体中文
 - [`docs/white-paper/white-paper-v1.0-rekonstruksi.md`](docs/white-paper/white-paper-v1.0-rekonstruksi.md) — White Paper Edisi 1.0, direkonstruksi dari PDF dengan status implementasi per bagian
 - [`docs/deployment/domain-plan.md`](docs/deployment/domain-plan.md) — rencana domain tanpa deployment
 - [`docs/security/sesi-dan-token.md`](docs/security/sesi-dan-token.md) — mekanisme sesi yang benar-benar ada
