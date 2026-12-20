@@ -35,7 +35,14 @@ perlu diubah.
 | --- | --- | --- | --- |
 | `GET` | `/api/platform/staff` | salah satu dari dua izin di atas | daftar staf + jumlah owner |
 | `POST` | `/api/platform/staff` | `platform:staff:grant` | `{ userId, roleCode, confirmEmail, reason }` |
+| `GET` | `/api/platform/staff/search?email=` | salah satu dari dua izin di atas | akun `{ userId, email, fullName, roleCode }` por email exacto |
 | `DELETE` | `/api/platform/staff/:userId` | `platform:staff:revoke` | `{ roleCode, reason }` |
+
+`GET /api/platform/staff/search` ada karena panel tidak membiarkan orang
+mengetik `userId` sendiri: email dicari, dan server hanya mengembalikan
+`userId`, `fullName`, `email`, serta `roleCode` (tidak pernah hash atau token).
+Pencocokan **persis** pada email huruf kecil (`calon` tidak menemukan
+`calon@contoh.id`): ini bukan pencarian pengguna umum.
 
 Semua rute ini berada di balik gerbang `/api/platform/*` di `workers/index.js`,
 jadi akun yang **bukan** staf platform ditolak `403` sebelum mencapai service.
@@ -148,16 +155,32 @@ Itu bukan bukti seeder pernah dijalankan: tidak ada satu pun baris
   yang tidak bisa disalahgunakan (email belum terpasang).
 - **Tidak ada pembatas laju** khusus untuk rute ini. Gerbang `/api/platform/*`
   sudah membatasi jumlah akun yang bisa menyentuhnya, dan tindakan ini jarang.
-- **Tidak ada UI.** Panel pengelola staf belum dibuat di `public/`; rute sudah
-  siap dipakai dan diuji.
+- **Panel UI ada, tetapi sederhana.** `public/index.html` (blok
+  `#platform-staff-panel`) + `initPlatformStaffPanel()`/`submitPlatformGrant()`
+  di `public/src/app.js`. Isinya: daftar staf, formulir memberi peran (email +
+  konfirmasi email + peran + alasan), dan tombol cabut yang menanyakan alasan
+  lewat `window.prompt`. Panel hanya muncul bila `/platform/me` menjawab
+  `canGrantStaff` atau `canRevokeStaff`; pemegang izin cabut saja melihat
+  penjelasan (`#pstaff-grant-note`), bukan formulir yang pasti ditolak server.
+  Belum ada pencarian bebas, penyaringan per peran, atau riwayat per akun.
 
 ## Cara menguji
 
 ```bash
 node --test tests/integration/pengelolaan-staf-platform.test.js
+node tests/e2e/panel-staf-platform.mjs
 npm test
 ```
 
-Uji menutup: 401 tanpa sesi, 403 tanpa izin, email konfirmasi salah, alasan
-terlalu pendek, peran tak dikenal, grant ke diri sendiri, revoke peran yang
-tidak dipegang, owner terakhir, dan jejak audit grant/revoke.
+Uji integrasi menutup: 401 tanpa sesi, 403 tanpa izin, email konfirmasi salah,
+alasan terlalu pendek, peran tak dikenal, grant ke diri sendiri, revoke peran
+yang tidak dipegang, owner terakhir, jejak audit grant/revoke, pencarian email
+(persis, 404 bila tak ada, tanpa rahasia di keluaran), dan `/platform/me`
+yang membawa izin + daftar peran.
+
+Uji E2E `panel-staf-platform.mjs` menjalankan alur panel sungguhan di Chromium
+(server dinyalakan sendiri lewat `tests/e2e/server-uji.mjs`): akun biasa tidak
+melihat panel, pemilik memberi peran lewat formulir, konfirmasi email salah
+ditolak di antarmuka, lalu peran dicabut dengan alasan. Uji itu membuat akun
+`pstaff-*@contoh.id` dan **menghapus kembali** baris `platform_staff`-nya di
+akhir, supaya tidak meninggalkan pemegang peran.

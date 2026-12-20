@@ -347,4 +347,68 @@ describe('Pengelolaan staf platform', () => {
     assert.ok(aksi.includes('GRANT_PLATFORM_ROLE'));
     assert.ok(aksi.includes('REVOKE_PLATFORM_ROLE'));
   });
+
+  /* ------------------------------------------------- pencarian akun (panel) */
+
+  it('pencarian email menolak akun tanpa izin staf (403), bukan membocorkan akun', async () => {
+    const { calon } = await siapkan();
+    const res = await apiCall('/api/platform/staff/search?email=owner%40contoh.id', {
+      headers: calon.headers
+    });
+    assert.equal(res.status, 403);
+  });
+
+  it('pencarian email tanpa sesi menghasilkan 401', async () => {
+    const res = await apiCall('/api/platform/staff/search?email=owner%40contoh.id');
+    assert.equal(res.status, 401);
+  });
+
+  it('pencarian email mengembalikan id akun tanpa kata sandi atau token', async () => {
+    const { owner, calon } = await siapkan();
+    const res = await apiCall('/api/platform/staff/search?email=Calon%40Contoh.ID', {
+      headers: owner.headers
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.data.userId, calon.userId);
+    assert.equal(res.data.data.email, calon.email);
+    assert.equal(res.data.data.fullName, 'Calon Staf');
+    // Belum memegang peran platform -> roleCode null, bukan galat.
+    assert.equal(res.data.data.roleCode, null);
+    // Tidak ada hash kata sandi / token di keluaran.
+    const teks = JSON.stringify(res.data);
+    assert.ok(!/password|token|hash/i.test(teks), 'keluaran pencarian tidak boleh memuat rahasia');
+  });
+
+  it('pencarian email yang tidak terdaftar menghasilkan 404 dan bukan pencocokan samar', async () => {
+    const { owner } = await siapkan();
+    const ada = await apiCall('/api/platform/staff/search?email=calon%40contoh.id', {
+      headers: owner.headers
+    });
+    assert.equal(ada.status, 200);
+
+    // Potongan email tidak boleh cocok: pencarian harus persis, bukan LIKE.
+    const samar = await apiCall('/api/platform/staff/search?email=calon', {
+      headers: owner.headers
+    });
+    assert.equal(samar.status, 404);
+
+    const kosong = await apiCall('/api/platform/staff/search?email=', { headers: owner.headers });
+    assert.equal(kosong.status, 404);
+  });
+
+  it('/platform/me menyertakan izin staf dan daftar peran untuk formulir', async () => {
+    const { owner, calon } = await siapkan();
+    const me = await apiCall('/api/platform/me', { headers: owner.headers });
+    assert.equal(me.status, 200);
+    assert.equal(me.data.data.canGrantStaff, true);
+    assert.equal(me.data.data.canRevokeStaff, true);
+    assert.equal(me.data.data.canListStaff, true);
+    assert.ok(Array.isArray(me.data.data.platformRoles));
+    assert.ok(me.data.data.platformRoles.includes('PLATFORM_SUPPORT'));
+
+    // Akun biasa tidak melewati gerbang /platform/me sama sekali.
+    const biasa = await apiCall('/api/platform/me', { headers: calon.headers });
+    assert.equal(biasa.status, 403);
+    assert.equal(biasa.data.data, undefined);
+  });
 });

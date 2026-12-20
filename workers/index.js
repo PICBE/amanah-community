@@ -7,7 +7,7 @@ import { PlatformMaintenanceService } from '../src/modules/notifications/platfor
 import { OrganizationNotificationService } from '../src/modules/notifications/organizationNotificationService.js';
 import { OrganizationService } from '../src/modules/organization/organizationService.js';
 import { SupportReportService } from '../src/modules/support/supportReportService.js';
-import { PlatformStaffService } from '../src/modules/platform/platformStaffService.js';
+import { PlatformStaffService, PLATFORM_ROLE_CODES } from '../src/modules/platform/platformStaffService.js';
 // Hanya untuk ID kejadian pada galat tak terduga (tidak ada data pengguna).
 import { generateId } from '../src/core/crypto.js';
 import { vapidPublicKeyFromEnv } from '../src/modules/notifications/webpush.js';
@@ -1087,6 +1087,18 @@ async function handleApiRequest(request, env, url, ctx) {
             // notify/maintenance y nunca incluiría reports, y eso dejaba el
             // panel cerrado para todo el mundo aunque el rol tuviera el permiso.
             canHandleReports: supportService.hasReportsPermission(session.user.id),
+            // Panel «Staf Platform»: DUA izin terpisah (memberi vs mencabut).
+            // Dikirim apa adanya supaya antarmuka tidak menebak dari nama peran;
+            // `canListStaff` benar bila salah satunya dipegang, karena daftar
+            // staf memang boleh dibaca oleh pemegang salah satu izin.
+            canGrantStaff: platformStaffService.canGrant(session.user.id),
+            canRevokeStaff: platformStaffService.canRevoke(session.user.id),
+            canListStaff:
+              platformStaffService.canGrant(session.user.id) ||
+              platformStaffService.canRevoke(session.user.id),
+            // Daftar peran yang boleh diberikan, dari kode (bukan dari DB label),
+            // supaya formulir tidak pernah menawarkan peran yang ditolak server.
+            platformRoles: PLATFORM_ROLE_CODES,
             regions: notifService.listRegions(),
             institutionTypes: INSTITUTION_TYPES
           }
@@ -1161,6 +1173,26 @@ async function handleApiRequest(request, env, url, ctx) {
         );
       }
       return jsonResponse({ success: true, data: platformStaffService.list() }, 200, baseHeaders);
+    }
+
+    // Cari akun lewat email untuk mengisi formulir grant/revoke. Digerbangi
+    // izin yang sama dengan daftar staf (salah satu dari grant/revoke), bukan
+    // oleh izin baca pengguna biasa — jadi panel tidak bisa dipakai menebak
+    // email siapa pun yang terdaftar.
+    if (url.pathname === '/api/platform/staff/search' && request.method === 'GET') {
+      if (!platformStaffService.canGrant(session.user.id) && !platformStaffService.canRevoke(session.user.id)) {
+        return jsonResponse(
+          { success: false, error: 'Izin pengelolaan staf platform tidak dimiliki akun ini' },
+          403,
+          baseHeaders
+        );
+      }
+      const email = url.searchParams.get('email') || '';
+      const found = platformStaffService.findUserByEmail(email);
+      if (!found) {
+        return jsonResponse({ success: false, error: 'Akun dengan email itu tidak ditemukan' }, 404, baseHeaders);
+      }
+      return jsonResponse({ success: true, data: found }, 200, baseHeaders);
     }
 
     if (url.pathname === '/api/platform/staff' && request.method === 'POST') {

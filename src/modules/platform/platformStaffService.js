@@ -132,6 +132,46 @@ export class PlatformStaffService {
     return this.getStaff(userId);
   }
 
+  /* ------------------------------------------------------------ pencarian */
+
+  /**
+   * Cari SATU akun berdasarkan email, untuk mengisi `userId` di formulir
+   * grant/revoke. Tanpa ini panel harus menyuruh pengelola menempel UUID.
+   *
+   * Batas yang dijaga:
+   *  - hanya email, nama, dan peran platform saat ini yang dikembalikan;
+   *    TIDAK ADA kata sandi, hash, token, atau nomor telepon;
+   *  - pencocokan persis (setelah trim + huruf kecil), bukan LIKE: pencarian
+   *    samar bisa membocorkan daftar akun lewat tebakan berturut-turut;
+   *  - pemanggil tetap harus lolos `assertGrant`/`assertRevoke` di rute.
+   *
+   * @returns {null | {userId:string, email:string|null, fullName:string|null, roleCode:string|null}}
+   */
+  findUserByEmail(email) {
+    const wanted = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!wanted) return null;
+
+    const row =
+      this.db
+        .prepare(
+          `SELECT u.id, u.email, u.full_name, s.role_code
+           FROM users u
+           LEFT JOIN platform_staff s ON s.user_id = u.id
+           WHERE lower(u.email) = ?
+           LIMIT 1`
+        )
+        .bind(wanted)
+        .first() || null;
+
+    if (!row) return null;
+    return {
+      userId: row.id,
+      email: row.email || null,
+      fullName: row.full_name || null,
+      roleCode: row.role_code || null
+    };
+  }
+
   /* ------------------------------------------------------------- daftar */
 
   /** Jumlah PLATFORM_OWNER saat ini (dipakai peringatan owner tunggal). */

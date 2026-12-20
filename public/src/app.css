@@ -1084,6 +1084,78 @@ html[dir="rtl"] .member-item-head {
   padding: 0.6rem;
 }
 
+/* ------------------------------------------- Panel «Staf Platform» */
+/* Daftar staf: satu kartu per orang, peran sebagai lencana di kanan, dan
+   tombol cabut hanya muncul untuk baris yang memang boleh dicabut. */
+.pstaff-summary {
+  display: inline-block;
+  margin-bottom: 0.5rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.pstaff-role {
+  flex-shrink: 0;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pstaff-revoke {
+  margin-top: 0.35rem;
+}
+
+/* Formulir memberi peran: satu kolom di ponsel, dua kolom sejak layar lebar
+   supaya email dan peran tidak saling menumpuk. */
+.pstaff-grant-form {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.pstaff-grant-form label {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+  color: var(--text-muted, #4b5563);
+}
+
+.pstaff-grant-form input,
+.pstaff-grant-form select {
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.92rem;
+  font-family: inherit;
+  background: #fff;
+}
+
+.pstaff-grant-form .pstaff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+@media (min-width: 640px) {
+  .pstaff-grant-form {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pstaff-grant-form .pstaff-full {
+    grid-column: 1 / -1;
+  }
+}
+
 .platform-item.is-off {
   opacity: 0.6;
 }
