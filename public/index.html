@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Amanah Community — Platform PWA Multi-Lembaga</title>
+  <title>Amanah Community — Platform Organisasi &amp; Lembaga</title>
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#155e45">
   <link rel="stylesheet" href="src/app.css">
@@ -41,7 +41,7 @@
       </p>
       <section id="auth-view" class="card">
         <h2 data-i18n="auth.loginTitle">Masuk ke Akun Anda</h2>
-        <p class="subtitle" data-i18n="auth.loginSubtitle">Satu akun untuk mengelola banyak unit lembaga: masjid, mushola, TPQ, madrasah, hingga pesantren.</p>
+        <p class="subtitle" data-i18n="auth.loginSubtitle">Satu akun untuk mengelola banyak organisasi dan lembaga di dalamnya: masjid, mushola, TPQ, madrasah, hingga pesantren.</p>
 
         <form id="login-form" class="form-group">
           <label for="login-id" data-i18n="auth.identifierLabel">Email atau Nomor Telepon</label>
@@ -97,7 +97,7 @@
             <select id="ctx-org" data-i18n-aria="ctx.switchOrg"></select>
           </div>
           <div class="context-field" id="ctx-unit-field">
-            <label for="ctx-unit" data-i18n="ctx.unitLabel">Unit aktif</label>
+            <label for="ctx-unit" data-i18n="ctx.unitLabel">Lembaga aktif</label>
             <select id="ctx-unit" data-i18n-aria="ctx.switchUnit"></select>
           </div>
           <p id="context-status" class="panel-status hidden" role="status" aria-live="polite"></p>
@@ -144,7 +144,7 @@
         </div>
 
         <div class="org-section">
-          <h3 data-i18n="units.title">Unit Lembaga Terdaftar</h3>
+          <h3 data-i18n="units.title">Lembaga Terdaftar</h3>
           <div id="units-list" class="units-grid">
             <!-- List unit akan di-render di sini -->
           </div>
@@ -152,7 +152,7 @@
 
         <div id="members-panel" class="settings-box members-panel hidden">
           <div class="panel-head">
-            <h3 id="members-title" data-i18n="members.title">Anggota Unit</h3>
+            <h3 id="members-title" data-i18n="members.title">Anggota Lembaga</h3>
             <button id="btn-members-close" class="btn btn-ghost btn-sm" type="button" data-i18n="common.close">Tutup</button>
           </div>
           <p id="members-status" class="panel-status hidden"></p>
@@ -165,7 +165,7 @@
             <label for="invite-email" data-i18n="members.inviteEmailLabel">Email calon anggota</label>
             <input type="email" id="invite-email" placeholder="nama@email.com" data-i18n-placeholder="auth.emailPlaceholder" autocomplete="off" required>
 
-            <label for="invite-role" data-i18n="members.inviteRoleLabel">Peran di unit ini</label>
+            <label for="invite-role" data-i18n="members.inviteRoleLabel">Peran di lembaga ini</label>
             <select id="invite-role"></select>
 
             <p class="text-muted small" data-i18n="members.inviteHint">
@@ -190,21 +190,21 @@
 
         <div class="invite-accept-box">
           <h3 data-i18n="invite.title">Punya Kode Undangan?</h3>
-          <p class="text-muted small" data-i18n="invite.hint">Tempel kode yang Anda terima dari pengurus unit untuk bergabung.</p>
+          <p class="text-muted small" data-i18n="invite.hint">Tempel kode yang Anda terima dari pengurus lembaga untuk bergabung.</p>
           <form id="accept-invite-form" class="form-group">
             <input type="text" id="accept-invite-token" placeholder="Kode undangan" data-i18n-placeholder="invite.tokenPlaceholder" autocomplete="off" required>
-            <button type="submit" class="btn btn-secondary btn-sm" data-i18n="invite.acceptButton">Gabung Unit</button>
+            <button type="submit" class="btn btn-secondary btn-sm" data-i18n="invite.acceptButton">Gabung Lembaga</button>
           </form>
           <p id="accept-invite-status" class="panel-status hidden"></p>
         </div>
 
         <div class="create-unit-box">
-          <h3 data-i18n="unit.newTitle">Daftarkan Unit Baru</h3>
+          <h3 data-i18n="unit.newTitle">Daftarkan Lembaga Baru</h3>
           <form id="create-unit-form" class="form-group">
-            <label for="unit-code" data-i18n="unit.codeLabel">Kode Unit (misal: MSJ-ALIKHLAS)</label>
+            <label for="unit-code" data-i18n="unit.codeLabel">Kode Lembaga (misal: MSJ-ALIKHLAS)</label>
             <input type="text" id="unit-code" placeholder="MSJ-..." data-i18n-placeholder="unit.codePlaceholder" required>
 
-            <label for="unit-name" data-i18n="unit.nameLabel">Nama Unit</label>
+            <label for="unit-name" data-i18n="unit.nameLabel">Nama Lembaga</label>
             <input type="text" id="unit-name" placeholder="Masjid Al-Ikhlas" data-i18n-placeholder="unit.namePlaceholder" required>
 
             <label for="unit-type" data-i18n="unit.typeLabel">Jenis Lembaga</label>
@@ -222,7 +222,7 @@
             <datalist id="region-options"></datalist>
             <p class="text-muted small" data-i18n="unit.regionHint">Dipakai untuk notifikasi platform yang ditujukan ke wilayah tertentu.</p>
 
-            <button type="submit" class="btn btn-primary" data-i18n="unit.save">Simpan Unit</button>
+            <button type="submit" class="btn btn-primary" data-i18n="unit.save">Simpan Lembaga</button>
           </form>
         </div>
 
@@ -274,7 +274,7 @@
           <h3 data-i18n="backup.title">Cadangkan &amp; Pulihkan Data (Backup)</h3>
           <p class="text-muted small" data-i18n="backup.intro">
             Simpan file backup di tempat aman (cloud, email, atau kirim ke rekan sesama organisasi).
-            File backup <strong>terenkripsi dengan password</strong> yang Anda buat sendiri, dan bisa dipindahkan
+            File backup <strong data-i18n="backup.introEncrypted">terenkripsi dengan password</strong> yang Anda buat sendiri, dan bisa dipindahkan
             ke perangkat lain. Jika HP hilang atau di-reset, minta kembali file backup dari rekan yang masih menyimpannya.
           </p>
 
@@ -290,7 +290,7 @@
               <button id="btn-backup-share" class="btn btn-secondary btn-sm" type="button" disabled data-i18n="backup.share">Bagikan Backup</button>
             </div>
             <p class="text-muted small" data-i18n="backup.passwordWarning">
-              Ingat password ini. Tanpa password, file backup <strong>tidak bisa</strong> dipulihkan —
+              Ingat password ini. Tanpa password, file backup <strong data-i18n="backup.passwordWarningStrong">tidak bisa</strong> dipulihkan —
               password tidak disimpan di dalam file.
             </p>
           </div>
@@ -304,7 +304,7 @@
               <button id="btn-backup-import" class="btn btn-primary btn-sm" type="button" data-i18n="backup.import">Impor Data</button>
             </div>
             <p class="text-muted small" data-i18n="backup.importWarning">
-              Impor akan <strong>menggantikan</strong> data yang ada di perangkat ini dengan isi file backup.
+              Impor akan <strong data-i18n="backup.importWarningStrong">menggantikan</strong> data yang ada di perangkat ini dengan isi file backup.
             </p>
           </div>
 
@@ -322,7 +322,7 @@
         <div id="support-panel" class="settings-box support-panel hidden">
           <h3 data-i18n="support.title">Bantuan &amp; Masukan</h3>
           <p class="text-muted small" data-i18n="support.hint">
-            Sampaikan kendala atau saran. Laporan dikirim ke pengelola platform beserta nomor tiketnya,
+            Sampaikan kendala atau saran. Laporan dikirim ke pengelola platform beserta nomor laporannya,
             dan balasan akan muncul di daftar di bawah.
           </p>
 
@@ -374,7 +374,7 @@
 
           <div class="org-admin-summary">
             <div class="org-admin-card">
-              <h4 data-i18n="orgAdmin.unitsTitle">Unit di organisasi ini</h4>
+              <h4 data-i18n="orgAdmin.unitsTitle">Lembaga di organisasi ini</h4>
               <ul id="oa-units" class="org-admin-list"></ul>
             </div>
             <div class="org-admin-card">
@@ -414,7 +414,7 @@
             <label for="on-org" data-i18n="orgNotif.orgLabel">Organisasi</label>
             <select id="on-org"></select>
 
-            <label for="on-unit" data-i18n="orgNotif.unitLabel">Unit asal (opsional)</label>
+            <label for="on-unit" data-i18n="orgNotif.unitLabel">Lembaga asal (opsional)</label>
             <select id="on-unit">
               <option value="" data-i18n="orgNotif.unitAll">Atas nama organisasi</option>
             </select>
@@ -614,7 +614,7 @@
     </main>
 
     <footer class="app-footer">
-      <p data-i18n="app.footer">Amanah Community &bull; PWA Multi-Lembaga &bull; Offline-First</p>
+      <p data-i18n="app.footer">Amanah Community &bull; Platform Organisasi &amp; Lembaga &bull; Offline-First</p>
     </footer>
   </div>
 
