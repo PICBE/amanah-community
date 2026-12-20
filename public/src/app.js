@@ -743,10 +743,28 @@ function renderView() {
       // tanpa sebab yang terlihat.
       const exportHint = document.getElementById('backup-export-hint');
       if (exportHint) {
-        const showHint = Boolean(state.token) && (!canExport || !canImport);
+        // Hanya untuk akun yang SUDAH punya lembaga aktif tapi bukan
+        // pengelolanya. Akun tanpa lembaga mendapat penjelasan lain
+        // (#backup-blocked-reason): menyuruhnya "hubungi pengelola organisasi
+        // Anda" saat dia belum punya organisasi adalah pesan yang menyesatkan.
+        const punyaKonteks = Boolean(state.currentContext?.organizationId);
+        const showHint = Boolean(state.token) && punyaKonteks && (!canExport || !canImport);
         exportHint.classList.toggle('hidden', !showHint);
         exportHint.textContent = showHint ? t('backup.noPermission') : '';
       }
+      // Dua alasan berbeda kenapa Ekspor mati, dan obatnya juga berbeda:
+      //  1) belum ada konteks lembaga aktif  -> buat/gabung lembaga dulu;
+      //  2) sudah ada lembaga tapi bukan pengelola -> hubungi pengelola.
+      // Tanpa pemisahan ini, akun baru membaca "hubungi pengelola organisasi
+      // Anda" padahal dia belum punya organisasi sama sekali.
+      const alasanBlokir = document.getElementById('backup-blocked-reason');
+      if (alasanBlokir) {
+        const tanpaKonteks = Boolean(state.token) && !state.currentContext?.organizationId;
+        alasanBlokir.classList.toggle('hidden', !tanpaKonteks);
+      }
+      // Pengingat ikut dilukis ulang: teksnya bergantung pada bahasa aktif
+      // (dan renderView dipanggil setiap kali bahasa diganti).
+      renderBackupReminder();
     }
   } catch {}
 }
@@ -2913,6 +2931,76 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// --- Peringatan & pengingat backup manual ---
+//
+// Aplikasi TIDAK menyimpan salinan backup otomatis dan TIDAK punya integrasi
+// OAuth ke Google Drive. Tombol "Buka Google Drive" hanya membuka drive.google.com
+// di tab baru; berkas diunggah oleh pengguna sendiri lewat peramban.
+// Karena itu semua pesan di sini sengaja tidak pernah berbunyi "aman" atau
+// "tersimpan di Google Drive": yang kita tahu hanyalah bahwa sebuah berkas
+// sudah dibuat di perangkat — bukan bahwa berkas itu sudah tersimpan di tempat lain.
+const BACKUP_LAST_KEY = 'amanah_backup_last_at';
+const BACKUP_STALE_DAYS = 7;
+
+/** Waktu (ms) backup terakhir yang diketahui perangkat ini, atau null. */
+function bacaWaktuBackupTerakhir() {
+  try {
+    const raw = localStorage.getItem(BACKUP_LAST_KEY);
+    const angka = Number(raw);
+    return Number.isFinite(angka) && angka > 0 ? angka : null;
+  } catch {
+    // localStorage mati (mode privat): jangan sampai panel ikut rusak.
+    return null;
+  }
+}
+
+function simpanWaktuBackupTerakhir(waktu = Date.now()) {
+  try {
+    localStorage.setItem(BACKUP_LAST_KEY, String(waktu));
+  } catch {
+    /* diabaikan: pengingat saja, bukan data organisasi */
+  }
+}
+
+/**
+ * Tulis pengingat backup ke #backup-reminder.
+ *
+ * jenis:
+ *  - 'unverified' : berkas sudah dibuat tetapi TIDAK dipastikan tersimpan
+ *                   di tempat lain (unduhan dibatalkan / tidak bisa dipastikan).
+ *  - undefined    : hitung sendiri dari waktu backup terakhir.
+ */
+function renderBackupReminder(jenis) {
+  const el = document.getElementById('backup-reminder');
+  if (!el) return;
+
+  let teks = '';
+  let kelas = '';
+
+  if (jenis === 'unverified') {
+    teks = t('backup.reminderUnverified');
+    kelas = 'unverified';
+  } else {
+    const terakhir = bacaWaktuBackupTerakhir();
+    if (terakhir === null) {
+      teks = t('backup.reminderNever');
+    } else {
+      const hari = Math.floor((Date.now() - terakhir) / 86400000);
+      if (hari >= BACKUP_STALE_DAYS) {
+        teks = t('backup.reminderStale', { days: hari });
+      } else if (hari >= 1) {
+        teks = t('backup.reminderRecent', { days: hari });
+      } else {
+        teks = t('backup.reminderToday');
+      }
+    }
+  }
+
+  el.textContent = teks;
+  el.className = 'backup-reminder ' + kelas;
+  el.classList.toggle('hidden', !teks);
+}
+
 // --- Backup & Restore handlers ---
 async function handleBackupExport() {
   const pwEl = document.getElementById('backup-export-password');
@@ -2946,6 +3034,11 @@ async function handleBackupExport() {
     URL.revokeObjectURL(url);
     statusEl.textContent = t('msg.backupExported');
     statusEl.className = 'backup-status success';
+    // Berkas sudah dibuat di perangkat ini, jadi waktunya dicatat — tetapi
+    // pengingatnya tetap memakai pesan "belum dipastikan tersimpan": unduhan
+    // bisa saja dibatalkan dan kita tidak punya cara mengetahuinya.
+    simpanWaktuBackupTerakhir();
+    renderBackupReminder('unverified');
     pwEl.value = '';
   } catch (err) {
     statusEl.textContent = t('msg.failed', { error: err.message });
@@ -3037,17 +3130,35 @@ async function handleBackupShare() {
     });
     const blob = new Blob([backup], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    await navigator.share({
-      title: 'Backup Amanah Community',
-      text: t('msg.backupShareText'),
-      files: [new File([blob], `amanah-backup-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' })]
-    });
-    URL.revokeObjectURL(url);
+    try {
+      await navigator.share({
+        title: 'Backup Amanah Community',
+        text: t('msg.backupShareText'),
+        files: [new File([blob], `amanah-backup-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' })]
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
     const statusEl = document.getElementById('backup-status');
     statusEl.textContent = t('msg.backupShared');
     statusEl.className = 'backup-status success';
+    // Dibagikan BUKAN berarti tersimpan: pengguna bisa saja menutup lembar
+    // berbagi. Sama seperti ekspor, pesannya tetap "belum dipastikan".
+    simpanWaktuBackupTerakhir();
+    renderBackupReminder('unverified');
     pwEl.value = '';
   } catch (err) {
+    // AbortError = pengguna menutup lembar berbagi. Itu bukan kegagalan sistem,
+    // tetapi juga TIDAK boleh dihitung sebagai "sudah aman".
+    if (err && err.name === 'AbortError') {
+      const statusEl = document.getElementById('backup-status');
+      if (statusEl) {
+        statusEl.textContent = t('backup.reminderUnverified');
+        statusEl.className = 'backup-status warning';
+      }
+      renderBackupReminder('unverified');
+      return;
+    }
     alert(t('msg.backupShareFailed', { error: err.message }));
   }
 }
@@ -3063,6 +3174,28 @@ document.addEventListener('DOMContentLoaded', () => {
   if (backupBtnExport) backupBtnExport.addEventListener('click', handleBackupExport);
   if (backupBtnImport) backupBtnImport.addEventListener('click', handleBackupImport);
   if (backupBtnShare) backupBtnShare.addEventListener('click', handleBackupShare);
+
+  // Tautan alasan "belum punya lembaga": gulir ke formulir yang benar lalu
+  // sorot sebentar. Tanpa ini, `#anchor` biasa tidak melakukan apa-apa karena
+  // panel pengaturan dan dashboard berbagi satu halaman tanpa router.
+  for (const [id, targetId] of [
+    ['link-backup-create-unit', 'create-unit-box'],
+    ['link-backup-join-unit', 'invite-accept-box']
+  ]) {
+    const link = document.getElementById(id);
+    if (!link) continue;
+    link.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      const target = document.getElementById(targetId);
+      if (!target) return;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.add('lembaga-focus');
+      setTimeout(() => target.classList.remove('lembaga-focus'), 2200);
+      // Fokus ke kolom pertama supaya pengguna papan ketik langsung bisa menulis.
+      const field = target.querySelector('input, select, textarea');
+      if (field) field.focus({ preventScroll: true });
+    });
+  }
 });
 
 // Inisialisasi awal

@@ -188,7 +188,7 @@
           <div id="invitations-list" class="members-list"></div>
         </div>
 
-        <div class="invite-accept-box">
+        <div class="invite-accept-box" id="invite-accept-box">
           <h3 data-i18n="invite.title">Punya Kode Undangan?</h3>
           <p class="text-muted small" data-i18n="invite.hint">Tempel kode yang Anda terima dari pengurus lembaga untuk bergabung.</p>
           <form id="accept-invite-form" class="form-group">
@@ -198,7 +198,7 @@
           <p id="accept-invite-status" class="panel-status hidden"></p>
         </div>
 
-        <div class="create-unit-box">
+        <div class="create-unit-box" id="create-unit-box">
           <h3 data-i18n="unit.newTitle">Daftarkan Lembaga Baru</h3>
           <form id="create-unit-form" class="form-group">
             <label for="unit-code" data-i18n="unit.codeLabel">Kode Lembaga (misal: MSJ-ALIKHLAS)</label>
@@ -278,6 +278,30 @@
             ke perangkat lain. Jika HP hilang atau di-reset, minta kembali file backup dari rekan yang masih menyimpannya.
           </p>
 
+          <!-- Peringatan + panduan backup manual (empat bahasa, aman untuk RTL).
+               PENTING: TIDAK ada unggahan otomatis dan TIDAK ada OAuth Google.
+               Tombol "Buka Google Drive" hanya sebuah <a target="_blank"> biasa yang
+               membuka drive.google.com; tidak mengirim berkas apa pun. -->
+          <div id="backup-warning-card" class="backup-warning-card">
+            <h4 data-i18n="backup.warnTitle">Cadangkan data organisasi secara berkala</h4>
+            <p data-i18n="backup.warnBody">
+              Aplikasi belum menyimpan salinan backup otomatis di Google Drive. Agar data tetap aman saat HP hilang atau rusak, ekspor backup terenkripsi lalu simpan file tersebut di tempat aman, seperti Google Drive atau komputer.
+            </p>
+
+            <p id="backup-reminder" class="backup-reminder hidden" role="status" aria-live="polite"></p>
+
+            <ol class="backup-steps">
+              <li data-i18n="backup.step1">Buat file backup.</li>
+              <li data-i18n="backup.step2">Simpan ke Google Drive atau bagikan ke pengurus tepercaya.</li>
+              <li data-i18n="backup.step3">Simpan password backup di tempat terpisah.</li>
+            </ol>
+
+            <a id="btn-open-gdrive" class="btn btn-secondary btn-sm backup-gdrive" href="https://drive.google.com/" target="_blank" rel="noopener noreferrer" data-i18n="backup.openDrive">Buka Google Drive</a>
+            <p class="text-muted small" data-i18n="backup.openDriveNote">
+              Setelah Google Drive terbuka, unggah file backup yang sudah Anda unduh. Simpan password di tempat terpisah.
+            </p>
+          </div>
+
           <p id="backup-export-hint" class="text-muted small hidden" role="note" data-i18n="backup.noPermission">
             Backup hanya bisa dilakukan pengelola organisasi. Hubungi pengelola organisasi Anda bila perlu mencadangkan atau memulihkan data.
           </p>
@@ -288,6 +312,21 @@
             <div class="backup-btn-row">
               <button id="btn-backup-export" class="btn btn-primary btn-sm" type="button" data-i18n="backup.export">Ekspor Data</button>
               <button id="btn-backup-share" class="btn btn-secondary btn-sm" type="button" disabled data-i18n="backup.share">Bagikan Backup</button>
+            </div>
+
+            <!-- Alasan tombol Ekspor mati pada akun tanpa konteks lembaga.
+                 Dulu tombolnya cuma disabled tanpa penjelasan yang terlihat,
+                 jadi pengguna baru mengira aplikasinya rusak. Teks ini WAJIB
+                 terlihat (bukan tooltip/aria saja) dan bergaya peringatan,
+                 bukan sukses. Tautannya melompat ke alur buat/gabung lembaga
+                 di halaman yang sama; tujuannya digulir + difokuskan app.js. -->
+            <div id="backup-blocked-reason" class="backup-blocked hidden" role="note">
+              <p data-i18n="backup.needOrgReason">Buat atau gabung ke lembaga terlebih dahulu sebelum membuat backup.</p>
+              <p class="backup-blocked-links">
+                <a href="#create-unit-box" id="link-backup-create-unit" data-i18n="backup.needOrgCreate">Buat lembaga baru</a>
+                <span aria-hidden="true">·</span>
+                <a href="#invite-accept-box" id="link-backup-join-unit" data-i18n="backup.needOrgJoin">Gabung dengan kode undangan</a>
+              </p>
             </div>
             <p class="text-muted small" data-i18n="backup.passwordWarning">
               Ingat password ini. Tanpa password, file backup <strong data-i18n="backup.passwordWarningStrong">tidak bisa</strong> dipulihkan —
