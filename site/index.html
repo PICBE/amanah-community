@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Amanah Community — platform pengelolaan masjid, mushola, TPQ, madrasah, pesantren</title>
-<meta name="description" content="Amanah Community adalah PWA multi-lembaga untuk pengelolaan masjid, mushola, TPQ, madrasah, dan pesantren. Satu akun, peran terpisah per unit. Proyek tahap awal, aplikasi belum tersedia.">
+<title>Amanah Community — platform PWA sumber terbuka untuk tata kelola organisasi</title>
+<meta name="description" content="Amanah Community adalah platform PWA sumber terbuka untuk tata kelola organisasi: masjid, mushola, TPQ, madrasah, dan pesantren. Satu akun, peran terpisah per unit. Aplikasi: segera hadir.">
 <meta name="robots" content="index, follow">
 <meta name="color-scheme" content="light dark">
 <!-- Tanpa pelacak pihak ketiga, tanpa font eksternal, tanpa skrip. -->
@@ -16,7 +16,10 @@
 <header class="kepala">
   <div class="wadah">
     <div class="merek">
-      <span class="lambang" aria-hidden="true">AC</span>
+      <!-- Logo: SVG sederhana dengan huruf AC, disertai alt text yang berarti.
+           Teks «Amanah Community» di sampingnya tetap dibaca pembaca layar,
+           jadi alt logo tidak mengulanginya — cukup menyebut ini logonya. -->
+      <img class="lambang" src="logo.svg" width="32" height="32" alt="Logo Amanah Community">
       <span class="merek-teks">Amanah Community</span>
     </div>
     <nav class="bahasa" aria-label="Bahasa / Language">
@@ -33,12 +36,13 @@
   <!-- ============================ INDONESIA ============================ -->
   <section class="blok" id="id" lang="id" dir="ltr">
     <div class="wadah">
-      <p class="status-pil">Tahap awal pengembangan · aplikasi belum tersedia</p>
-      <h1>Pengelolaan lembaga yang jelas, satu akun untuk banyak unit</h1>
+      <p class="status-pil">Segera hadir · aplikasi belum tersedia</p>
+      <h1>Platform PWA sumber terbuka untuk tata kelola organisasi</h1>
       <p class="ringkas">
-        Amanah Community adalah platform PWA multi-komunitas dan multi-lembaga untuk
-        pengelolaan masjid, mushola, TPQ, madrasah, dan pesantren. Satu akun dapat
-        menjadi pengurus di beberapa unit dengan peran terpisah di tiap unit.
+        Amanah Community adalah platform PWA sumber terbuka untuk tata kelola organisasi:
+        masjid, mushola, TPQ, madrasah, dan pesantren. Satu akun dapat menjadi pengurus
+        di beberapa unit dengan peran terpisah di tiap unit, dan setiap tindakan
+        keuangan maupun keanggotaan tercatat di jejak audit.
       </p>
       <p class="ringkas sekunder">
         Proyek ini sedang dibangun di depan umum. Yang sudah berjalan adalah fondasi:
@@ -60,13 +64,13 @@
   <!-- ============================== ENGLISH ============================ -->
   <section class="blok blok-alt" id="en" lang="en" dir="ltr">
     <div class="wadah">
-      <p class="status-pil">Early development · application not available yet</p>
-      <h2>Clear institution management, one account for many units</h2>
+      <p class="status-pil">Coming soon · application not available yet</p>
+      <h2>An open-source PWA platform for organisation governance</h2>
       <p class="ringkas">
-        Amanah Community is a multi-community, multi-institution PWA for managing
+        Amanah Community is an open-source PWA platform for organisation governance:
         mosques, prayer rooms, Qur'an schools, madrasahs, and Islamic boarding schools.
         A single account can serve on the board of several units with separate roles
-        per unit.
+        per unit, and every finance or membership action is written to an audit trail.
       </p>
       <p class="ringkas sekunder">
         The project is built in the open. What exists today is the foundation: account
@@ -88,12 +92,13 @@
   <!-- ============================== ARABIC ============================= -->
   <section class="blok" id="ar" lang="ar" dir="rtl">
     <div class="wadah">
-      <p class="status-pil">مرحلة التطوير الأولى · التطبيق غير متاح بعد</p>
-      <h2>إدارة واضحة للمؤسسات، وحساب واحد لعدة وحدات</h2>
+      <p class="status-pil">قريبًا · التطبيق غير متاح بعد</p>
+      <h2>منصّة مفتوحة المصدر لإدارة المؤسسات</h2>
       <p class="ringkas">
-        أمانة كوميونيتي منصّة ويب تطبيقية (PWA) متعددة المجتمعات والمؤسسات لإدارة
+        أمانة كوميونيتي منصّة ويب تطبيقية (PWA) مفتوحة المصدر لإدارة المؤسسات:
         المساجد والمصليات ومعاهد تحفيظ القرآن والمدارس والمعهد الإسلامي. يمكن لحساب
-        واحد أن يكون ضمن إدارة عدة وحدات مع أدوار مستقلة لكل وحدة.
+        واحد أن يكون ضمن إدارة عدة وحدات مع أدوار مستقلة لكل وحدة، وكل إجراء مالي
+        أو إداري يُسجَّل في سجل تدقيق.
       </p>
       <p class="ringkas sekunder">
         المشروع قيد البناء علنًا. ما يعمل اليوم هو الأساس: تسجيل الحسابات، وأدوار على
@@ -114,18 +119,10 @@
   <!-- ============================= 简体中文 ============================ -->
   <section class="blok blok-alt" id="zh-hans" lang="zh-Hans" dir="ltr">
     <div class="wadah">
-      <p class="status-pil">早期开发阶段 · 应用尚未上线</p>
-      <h2>清晰透明的机构管理，一个账号服务多个机构</h2>
-      <p class="ringkas">
-        Amanah Community 是一个面向多社区、多机构的应用平台（PWA），用于管理清真寺、
-        礼拜室、古兰经学校、宗教学校与伊斯兰寄宿学校。一个账号可以在多个机构中担任
-        管理职务，每个机构拥有独立的角色与权限。
-      </p>
-      <p class="ringkas sekunder">
-        项目公开开发中。目前已经运行的是基础部分：账号注册、按机构划分的角色、
-        帮助与反馈模块，以及平台团队成员管理面板。应用尚未向公众部署，因此今天
-        还无法注册使用。
-      </p>
+      <p class="status-pil">即将推出 · 应用尚未上线</p>
+      <h2>面向机构治理的开源应用平台（PWA）</h2>
+      <p class="ringkas">Amanah Community 是面向机构治理的开源应用平台（PWA），用于管理清真寺、礼拜室、古兰经学校、宗教学校与伊斯兰寄宿学校。一个账号可以在多个机构中担任管理职务，每个机构拥有独立的角色与权限，每一项财务与成员操作都会写入审计日志。</p>
+      <p class="ringkas sekunder">项目公开开发中。目前已经运行的是基础部分：账号注册、按机构划分的角色、帮助与反馈模块，以及平台团队成员管理面板。应用尚未向公众部署，因此今天还无法注册使用。</p>
       <div class="tombol-baris">
         <a class="tombol tombol-utama" href="https://github.com/PICBE/amanah-community">GitHub 上的源代码</a>
         <span class="tombol tombol-mati" aria-disabled="true">应用：即将推出</span>
@@ -138,21 +135,48 @@
   </section>
 
   <!-- =================== KONTAK / CONTACT / الاتصال / 联系 ============== -->
-  <section class="blok kontak" id="kontak">
+  <section class="blok kontak" id="kontak" aria-labelledby="kontak-judul">
     <div class="wadah">
-      <h2 lang="id">Kontak resmi</h2>
-      <p lang="id">
-        Semua komunikasi proyek berjalan lewat GitHub, bukan lewat surel pribadi:
-      </p>
-      <ul class="daftar-tautan" lang="id">
-        <li><a href="https://github.com/PICBE/amanah-community/issues">Issues</a> — pertanyaan, masukan, laporan bug.</li>
-        <li><a href="https://github.com/PICBE/amanah-community/security/advisories/new">Private vulnerability reporting</a> — celah keamanan, jangan dibuka sebagai issue publik.</li>
-        <li><a href="https://github.com/PICBE/amanah-community">Repositori</a> — kode, lisensi MIT, cara menjalankan sendiri.</li>
-      </ul>
-      <p class="ringkas sekunder" lang="en">
-        Official contact runs through GitHub only — issues for questions and bug reports,
-        private vulnerability reporting for security. There is no public email address.
-      </p>
+      <h2 id="kontak-judul" lang="id">Kontak resmi</h2>
+
+      <div class="kontak-blok" lang="id">
+        <h3>Indonesia</h3>
+        <p>Semua komunikasi proyek berjalan lewat GitHub, bukan lewat surel pribadi:</p>
+        <ul class="daftar-tautan">
+          <li><a href="https://github.com/PICBE/amanah-community/issues">GitHub Issues</a> — pertanyaan, masukan, laporan bug.</li>
+          <li><a href="https://github.com/PICBE/amanah-community/security/advisories/new">Private vulnerability reporting</a> — celah keamanan, jangan dibuka sebagai issue publik.</li>
+          <li><a href="https://github.com/PICBE/amanah-community">Repositori</a> — kode, lisensi MIT, cara menjalankan sendiri.</li>
+        </ul>
+      </div>
+
+      <div class="kontak-blok" lang="en" dir="ltr">
+        <h3>English</h3>
+        <p>
+          All project communication runs through GitHub, not through personal email:
+          <a href="https://github.com/PICBE/amanah-community/issues">GitHub Issues</a> for
+          questions, feedback, and bug reports; private vulnerability reporting for
+          security. There is no public email address.
+        </p>
+      </div>
+
+      <div class="kontak-blok" lang="ar" dir="rtl">
+        <h3>العربية</h3>
+        <p>
+          تجري جميع مراسلات المشروع عبر GitHub، لا عبر بريد إلكتروني شخصي:
+          <a href="https://github.com/PICBE/amanah-community/issues">GitHub Issues</a>
+          للأسئلة والملاحظات والإبلاغ عن الأخطاء، ومنفذ خاص للإبلاغ عن الثغرات الأمنية.
+          لا يوجد بريد إلكتروني عام.
+        </p>
+      </div>
+
+      <div class="kontak-blok" lang="zh-Hans" dir="ltr">
+        <h3>简体中文</h3>
+        <p>
+          项目沟通统一通过 GitHub 进行，不使用个人电子邮件：
+          <a href="https://github.com/PICBE/amanah-community/issues">GitHub Issues</a>
+          用于提问、反馈与缺陷报告；安全问题请使用私有漏洞报告入口。我们不会公开任何邮箱地址。
+        </p>
+      </div>
     </div>
   </section>
 
