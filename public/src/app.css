@@ -1211,3 +1211,101 @@ textarea {
 .maint-row {
   margin-top: 0.75rem;
 }
+
+/* ------------------------------------ Bantuan & Masukan / Laporan */
+
+/* Chip status laporan: kode kanonis tetap (DITERIMA, SELESAI, ...), hanya
+   warnanya yang berubah supaya terbaca sekilas di daftar panjang. */
+.report-tag {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.12rem 0.55rem;
+  font-size: 0.74rem;
+  border: 1px solid var(--border);
+  background: #fff;
+  white-space: nowrap;
+}
+
+.report-tag.is-new { border-color: #1d4ed8; color: #1d4ed8; }
+.report-tag.is-progress { border-color: #b45309; color: #b45309; }
+.report-tag.is-wait { border-color: #b91c1c; color: #b91c1c; }
+.report-tag.is-done { border-color: #15803d; color: #15803d; }
+.report-tag.is-closed { border-color: #6b7280; color: #6b7280; }
+
+.report-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.35rem 0 0.75rem;
+}
+
+.support-item .support-snippet {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 0.9rem;
+  /* Isi laporan bisa panjang dan tanpa spasi (URL, tumpukan galat). */
+  overflow-wrap: anywhere;
+}
+
+.support-detail,
+.reports-detail {
+  margin-top: 0.9rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+.support-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.support-detail-head h4 { margin: 0; }
+
+.support-detail-head .btn-ghost { margin-left: auto; }
+
+.support-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface, #f8fafc);
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.7rem;
+}
+
+.report-reply-list,
+.report-audit-list {
+  list-style: none;
+  margin: 0.4rem 0 0.75rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.report-reply {
+  border-left: 3px solid var(--primary);
+  padding: 0.35rem 0.6rem;
+  background: var(--surface, #f8fafc);
+  border-radius: 0 0.5rem 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+/* Catatan internal: hanya staf yang melihatnya, jadi dibedakan warnanya. */
+.report-reply.is-internal {
+  border-left-color: #b45309;
+  background: #fffbeb;
+}
+
+.report-reply p { margin: 0.15rem 0; }
+
+.report-reply-tag {
+  font-size: 0.72rem;
+  text-transform: none;
+  color: var(--muted, #6b7280);
+}
+
+@media (max-width: 480px) {
+  .support-detail-head { gap: 0.35rem; }
+  .support-detail-head .btn-ghost { margin-left: 0; }
+}

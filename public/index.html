@@ -315,6 +315,44 @@
           </p>
         </div>
 
+        <!-- Bantuan & Masukan (laporan pengguna).
+             Tersedia untuk SETIAP akun yang masuk: tidak butuh izin tambahan.
+             Server menyaring laporan berdasarkan sesi, jadi daftar di bawah
+             hanya berisi laporan milik akun ini. Tidak ada lampiran berkas. -->
+        <div id="support-panel" class="settings-box support-panel hidden">
+          <h3 data-i18n="support.title">Bantuan &amp; Masukan</h3>
+          <p class="text-muted small" data-i18n="support.hint">
+            Sampaikan kendala atau saran. Laporan dikirim ke pengelola platform beserta nomor tiketnya,
+            dan balasan akan muncul di daftar di bawah.
+          </p>
+
+          <form id="support-form" class="form-group">
+            <label for="sp-kind" data-i18n="support.kindLabel">Jenis laporan</label>
+            <select id="sp-kind">
+              <option value="MASALAH" data-i18n="support.kindMasalah">Masalah (ada yang tidak berjalan)</option>
+              <option value="SARAN" data-i18n="support.kindSaran">Saran perbaikan</option>
+              <option value="LAINNYA" data-i18n="support.kindLainnya">Lainnya</option>
+            </select>
+
+            <label for="sp-body" data-i18n="support.bodyLabel">Apa yang terjadi?</label>
+            <textarea id="sp-body" rows="4" maxlength="4000" required placeholder="Ceritakan langkahnya: apa yang Anda tekan, lalu apa yang muncul." data-i18n-placeholder="support.bodyPlaceholder"></textarea>
+            <p class="text-muted small" data-i18n="support.bodyHint">Minimal 10 karakter. Jangan tulis kata sandi atau data pribadi orang lain.</p>
+
+            <label for="sp-expected" data-i18n="support.expectedLabel">Yang Anda harapkan (opsional)</label>
+            <textarea id="sp-expected" rows="2" maxlength="2000" placeholder="Seharusnya muncul apa?" data-i18n-placeholder="support.expectedPlaceholder"></textarea>
+
+            <p id="support-status" class="panel-status hidden" role="status" aria-live="polite"></p>
+
+            <button id="btn-support-send" type="submit" class="btn btn-primary" data-i18n="support.send">Kirim Laporan</button>
+          </form>
+
+          <h4 data-i18n="support.mineTitle">Laporan saya</h4>
+          <div class="maint-row">
+            <button id="btn-support-refresh" type="button" class="btn btn-secondary btn-sm" data-i18n="support.refresh">Muat Ulang</button>
+          </div>
+          <div id="support-list" class="platform-list"></div>
+          <div id="support-detail" class="support-detail hidden"></div>
+        </div>
 
         <!-- Panel "Pengelola Organisasi" (ADR 0002 Fase 5).
              Terlihat hanya untuk akun yang benar-benar memegang izin
@@ -532,6 +570,45 @@
             <button id="btn-test-push" type="button" class="btn btn-primary" data-i18n="maint.testPushButton">Kirim Push Uji ke Perangkat Ini</button>
             <div id="maintenance-test-result" class="maint-result"></div>
           </section>
+        </div>
+
+        <!-- Panel "Laporan Pengguna" (Bantuan & Masukan, sisi pengelola platform).
+             Hanya tampil bila akun memegang izin `platform:reports`; server
+             memeriksanya ulang di setiap permintaan. Isi laporan adalah teks
+             biasa dan selalu di-escape saat dirender. -->
+        <div id="reports-panel" class="platform-panel hidden">
+          <h3 data-i18n="reports.title">Laporan Pengguna</h3>
+          <p class="text-muted small" data-i18n="reports.hint">
+            Tiket dari menu Bantuan &amp; Masukan. Balasan publik terlihat oleh pelapor; catatan internal
+            hanya terlihat di panel ini.
+          </p>
+
+          <div id="reports-summary" class="maint-warnings"></div>
+
+          <div class="org-admin-toolbar">
+            <label for="rp-status" data-i18n="reports.filterStatus">Status</label>
+            <select id="rp-status">
+              <option value="" data-i18n="common.all">Semua</option>
+              <option value="DITERIMA" data-i18n="reports.statusDITERIMA">Diterima</option>
+              <option value="DIPERIKSA" data-i18n="reports.statusDIPERIKSA">Diperiksa</option>
+              <option value="PERLU_INFO" data-i18n="reports.statusPERLU_INFO">Perlu info</option>
+              <option value="SELESAI" data-i18n="reports.statusSELESAI">Selesai</option>
+              <option value="DITUTUP" data-i18n="reports.statusDITUTUP">Ditutup</option>
+            </select>
+
+            <label for="rp-kind" data-i18n="reports.filterKind">Jenis</label>
+            <select id="rp-kind">
+              <option value="" data-i18n="common.all">Semua</option>
+              <option value="MASALAH" data-i18n="support.kindMasalah">Masalah (ada yang tidak berjalan)</option>
+              <option value="SARAN" data-i18n="support.kindSaran">Saran perbaikan</option>
+              <option value="LAINNYA" data-i18n="support.kindLainnya">Lainnya</option>
+            </select>
+
+            <button id="btn-reports-refresh" type="button" class="btn btn-secondary btn-sm" data-i18n="reports.refresh">Muat Ulang</button>
+          </div>
+
+          <div id="reports-list" class="platform-list"></div>
+          <div id="reports-detail" class="reports-detail hidden"></div>
         </div>
       </section>
     </main>

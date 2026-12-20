@@ -56,6 +56,19 @@ const state = {
   membersUnitId: null,
   membersData: [],
   invitationsData: [],
+  // Bantuan & Masukan (pelapor). `reports` = laporan milik akun ini menurut
+  // server (disaring `user_id` di SQL, bukan di sini).
+  reports: [],
+  reportsLoaded: false,
+  reportsLoading: false,
+  reportsOpenId: null,
+  // Panel «Laporan Pengguna» (staf platform, izin `platform:reports`).
+  // `canHandleReports` datang dari /platform/me, tidak ditebak dari nama peran.
+  canHandleReports: false,
+  staffReports: [],
+  staffReportsSummary: null,
+  staffReportsFilters: { status: '', kind: '' },
+  staffReportsOpenId: null
 };
 
 // Elemen DOM
@@ -114,6 +127,23 @@ const maintenanceAudit = document.getElementById('maintenance-audit');
 const maintenanceTestResult = document.getElementById('maintenance-test-result');
 const btnTestPush = document.getElementById('btn-test-push');
 const btnRefreshAudit = document.getElementById('btn-refresh-audit');
+// Bantuan & Masukan (pelapor) dan panel Laporan Pengguna (staf platform).
+const supportPanel = document.getElementById('support-panel');
+const supportForm = document.getElementById('support-form');
+const spKind = document.getElementById('sp-kind');
+const spBody = document.getElementById('sp-body');
+const spExpected = document.getElementById('sp-expected');
+const supportStatus = document.getElementById('support-status');
+const supportList = document.getElementById('support-list');
+const supportDetail = document.getElementById('support-detail');
+const btnSupportRefresh = document.getElementById('btn-support-refresh');
+const reportsPanel = document.getElementById('reports-panel');
+const reportsSummary = document.getElementById('reports-summary');
+const reportsList = document.getElementById('reports-list');
+const reportsDetail = document.getElementById('reports-detail');
+const rpStatus = document.getElementById('rp-status');
+const rpKind = document.getElementById('rp-kind');
+const btnReportsRefresh = document.getElementById('btn-reports-refresh');
 const platformForm = document.getElementById('platform-notif-form');
 const platformList = document.getElementById('platform-list');
 const pnRegion = document.getElementById('pn-region');
@@ -583,6 +613,9 @@ async function loadProfile() {
   // data yang sudah ada di layar: izinnya ditanyakan ke server sekali per sesi.
   await loadOrganizationAdminPanel();
   // Bantuan & Masukan: tersedia untuk setiap akun yang masuk, tidak butuh izin
+  // tambahan. Panel laporan untuk staf dimuat terpisah oleh loadDeveloperPanel().
+  renderSupportPanel();
+  await loadMyReports(true);
 }
 
 function renderBirthDate() {
@@ -656,6 +689,8 @@ function renderView() {
     btnBell.classList.add('hidden');
     notifPanel.classList.add('hidden');
     platformPanel.classList.add('hidden');
+    if (reportsPanel) reportsPanel.classList.add('hidden');
+    if (supportPanel) supportPanel.classList.add('hidden');
   }
 
   // Aktifkan / nonaktifkan tombol backup sesuai sesi DAN izin organisasi.
@@ -1295,6 +1330,10 @@ async function refreshNotifications(loadDeveloper = false) {
         await loadMaintenancePanel();
       }
     }
+    // Panel laporan staf tidak bergantung pada izin notify/maintenance: ia
+    // punya izin sendiri (`platform:reports`) dan gerbangnya ada di
+    // initStaffReportsPanel().
+    if (loadDeveloper) await initStaffReportsPanel();
   } catch (err) {
     if (isNetworkError(err)) {
       showOfflineNotice(true);
@@ -1490,6 +1529,443 @@ async function loadDeveloperPanel() {
     `).join('');
   } catch (err) {
     console.warn('Panel developer tidak dimuat', err);
+  }
+}
+
+/* ------------------------------------ Bantuan & Masukan (pelapor) */
+
+/** Tampilkan panel Bantuan & Masukan hanya saat ada sesi. */
+function renderSupportPanel() {
+  if (!supportPanel) return;
+  const boleh = Boolean(state.user) && Boolean(state.token);
+  supportPanel.classList.toggle('hidden', !boleh);
+  if (!boleh) {
+    // Data laporan tetap di memori untuk sesi berikutnya? Tidak: milik akun
+    // lain tidak boleh tersisa di layar setelah keluar.
+    state.reports = [];
+    state.reportsLoaded = false;
+    state.reportsOpenId = null;
+    supportList.innerHTML = '';
+    supportDetail.classList.add('hidden');
+    supportDetail.innerHTML = '';
+    setPanelStatus(supportStatus, '', 'info');
+  }
+}
+
+/**
+ * Label status laporan; kode kanonis tidak diterjemahkan, labelnya iya.
+ * Kuncinya dirakit dengan template literal, bukan dengan penggabungan string
+ * di dalam pemanggilan i18n, supaya pemindai kunci tidak mencatat potongan
+ * kunci sebagai kunci harfiah yang tidak pernah ada di kamus.
+ */
+function reportStatusLabel(status) {
+  return t(`reports.status${status}`);
+}
+
+function reportKindLabel(kind) {
+  if (kind === 'MASALAH') return t('support.kindMasalah');
+  if (kind === 'SARAN') return t('support.kindSaran');
+  return t('support.kindLainnya');
+}
+
+/** Kelas warna kecil untuk status supaya terbaca sekilas. */
+function reportStatusClass(status) {
+  if (status === 'SELESAI') return 'is-done';
+  if (status === 'DITUTUP') return 'is-closed';
+  if (status === 'PERLU_INFO') return 'is-wait';
+  if (status === 'DIPERIKSA') return 'is-progress';
+  return 'is-new';
+}
+
+async function loadMyReports(force = false) {
+  if (!state.token) return;
+  if (state.reportsLoading) return;
+  if (state.reportsLoaded && !force) return;
+  state.reportsLoading = true;
+  try {
+    const data = await apiRequest('/reports?perPage=20');
+    state.reports = data.items || [];
+    state.reportsLoaded = true;
+    renderMyReports();
+    // Detail yang sedang terbuka ikut disegarkan supaya balasan baru terlihat.
+    if (state.reportsOpenId) await openMyReport(state.reportsOpenId, false);
+  } catch (err) {
+    if (isNetworkError(err)) {
+      showOfflineNotice(true);
+    } else {
+      setPanelStatus(supportStatus, t('support.loadFailed', { error: err.message }), 'error');
+    }
+  } finally {
+    state.reportsLoading = false;
+  }
+}
+
+function renderMyReports() {
+  if (!supportList) return;
+  if (!state.reports.length) {
+    supportList.innerHTML = `<p class="text-muted small">${escapeHtml(t('support.empty'))}</p>`;
+    return;
+  }
+  supportList.innerHTML = state.reports.map(r => `
+    <div class="platform-item support-item">
+      <div class="notif-item-head">
+        <strong>${escapeHtml(r.reportNo || '')}</strong>
+        <span class="report-tag ${reportStatusClass(r.status)}">${escapeHtml(reportStatusLabel(r.status))}</span>
+      </div>
+      <p class="text-muted small">
+        ${escapeHtml(reportKindLabel(r.kind))} &bull; ${escapeHtml(formatDate(r.createdAt))}
+        &bull; ${escapeHtml(t('support.replies'))}: ${(r.replies || []).length}
+      </p>
+      <p class="support-snippet">${escapeHtml(r.body || '')}</p>
+      <button type="button" class="btn btn-secondary btn-sm support-open-btn" data-report="${escapeAttr(r.id)}">
+        ${escapeHtml(t('support.open'))}
+      </button>
+    </div>
+  `).join('');
+
+  supportList.querySelectorAll('.support-open-btn').forEach(btn => {
+    btn.addEventListener('click', () => openMyReport(btn.dataset.report));
+  });
+}
+
+/**
+ * Buka satu laporan milik sendiri (server menjawab 404 untuk laporan orang
+ * lain, jadi tidak ada jalan membaca milik orang lain dari sini).
+ * `toggle = true` menutup bila laporan yang sama diklik lagi.
+ */
+async function openMyReport(reportId, toggle = true) {
+  if (!supportDetail) return;
+  if (toggle && state.reportsOpenId === reportId) {
+    state.reportsOpenId = null;
+    supportDetail.classList.add('hidden');
+    supportDetail.innerHTML = '';
+    return;
+  }
+  try {
+    const r = await apiRequest(`/reports/${encodeURIComponent(reportId)}`);
+    state.reportsOpenId = r.id;
+    const balasan = (r.replies || []).length
+      ? r.replies.map(x => `
+          <li class="report-reply">
+            <p>${escapeHtml(x.body)}</p>
+            <p class="text-muted small">${escapeHtml(formatDate(x.createdAt))}</p>
+          </li>
+        `).join('')
+      : `<li class="text-muted small">${escapeHtml(t('support.noReplies'))}</li>`;
+
+    supportDetail.innerHTML = `
+      <div class="support-detail-head">
+        <h4>${escapeHtml(r.reportNo || '')}</h4>
+        <span class="report-tag ${reportStatusClass(r.status)}">${escapeHtml(reportStatusLabel(r.status))}</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-support-detail-close">${escapeHtml(t('support.close'))}</button>
+      </div>
+      <dl class="maint-dl">
+        <dt>${escapeHtml(t('support.kindLabel'))}</dt><dd>${escapeHtml(reportKindLabel(r.kind))}</dd>
+        <dt>${escapeHtml(t('reports.createdAt'))}</dt><dd>${escapeHtml(formatDate(r.createdAt))}</dd>
+      </dl>
+      <p class="support-body">${escapeHtml(r.body || '')}</p>
+      ${r.expected ? `<p class="text-muted small"><strong>${escapeHtml(t('support.expectedLabel'))}</strong> ${escapeHtml(r.expected)}</p>` : ''}
+      <h5>${escapeHtml(t('support.replies'))}</h5>
+      <ul class="report-reply-list">${balasan}</ul>
+    `;
+    supportDetail.classList.remove('hidden');
+    const close = document.getElementById('btn-support-detail-close');
+    if (close) {
+      close.addEventListener('click', () => {
+        state.reportsOpenId = null;
+        supportDetail.classList.add('hidden');
+        supportDetail.innerHTML = '';
+      });
+    }
+  } catch (err) {
+    setPanelStatus(supportStatus, t('support.loadFailed', { error: err.message }), 'error');
+  }
+}
+
+/**
+ * Kirim laporan baru.
+ *
+ * `clientKey` dibuat sekali per percobaan kirim dan dipakai ulang bila tombol
+ * ditekan lagi setelah gagal: server mengembalikan laporan yang sama
+ * alih-alih membuat tiket kedua.
+ */
+async function submitSupportReport(e) {
+  if (e) e.preventDefault();
+  if (!state.token) return;
+  const body = (spBody.value || '').trim();
+  if (body.length < 10) {
+    setPanelStatus(supportStatus, t('support.minLength'), 'error');
+    spBody.focus();
+    return;
+  }
+
+  const btn = document.getElementById('btn-support-send');
+  if (btn) btn.disabled = true;
+  setPanelStatus(supportStatus, t('common.loading'), 'info');
+
+  if (!submitSupportReport.pendingKey) {
+    submitSupportReport.pendingKey = (window.crypto && crypto.randomUUID)
+      ? crypto.randomUUID().replace(/-/g, '')
+      : 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+
+  try {
+    const data = await apiRequest('/reports', 'POST', {
+      kind: spKind.value,
+      body,
+      expected: (spExpected.value || '').trim() || null,
+      clientKey: submitSupportReport.pendingKey,
+      techContext: {
+        appVersion: state.appVersion || undefined,
+        page: location.pathname,
+        lang: I18n ? I18n.getLanguage() : undefined,
+        online: typeof navigator !== 'undefined' ? navigator.onLine !== false : undefined
+      }
+    });
+
+    submitSupportReport.pendingKey = null;
+    supportForm.reset();
+    setPanelStatus(supportStatus, t('support.sent', { no: data.reportNo || '' }), 'success');
+    state.reportsLoaded = false;
+    await loadMyReports(true);
+  } catch (err) {
+    setPanelStatus(supportStatus, t('support.sendFailed', { error: err.message }), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* --------------------------- Laporan Pengguna (staf platform) */
+
+function renderReportsSummary(summary) {
+  if (!reportsSummary) return;
+  const s = summary || { perStatus: {}, newCount: 0 };
+  const chips = ['DITERIMA', 'DIPERIKSA', 'PERLU_INFO', 'SELESAI', 'DITUTUP']
+    .map(st => `<span class="report-tag ${reportStatusClass(st)}">${escapeHtml(reportStatusLabel(st))} ${Number(s.perStatus?.[st] || 0)}</span>`)
+    .join('');
+  reportsSummary.innerHTML = `
+    <p class="text-muted small">${escapeHtml(t('reports.newCount', { count: Number(s.newCount || 0) }))}</p>
+    <div class="report-chip-row">${chips}</div>
+  `;
+}
+
+/**
+ * Pintu masuk panel «Laporan Pengguna». Izin `platform:reports` TIDAK bisa
+ * ditebak dari nama peran atau dari izin notify/maintenance: ditanyakan ke
+ * /platform/me sekali per sesi, lalu panel dimuat hanya bila memang berhak.
+ */
+async function initStaffReportsPanel() {
+  if (!state.token || !state.isPlatformStaff) {
+    state.canHandleReports = false;
+    if (reportsPanel) reportsPanel.classList.add('hidden');
+    return;
+  }
+  try {
+    const me = await apiRequest('/platform/me');
+    state.canHandleReports = Boolean(me.canHandleReports);
+  } catch {
+    state.canHandleReports = false;
+  }
+  if (!state.canHandleReports) {
+    if (reportsPanel) reportsPanel.classList.add('hidden');
+    return;
+  }
+  if (reportsPanel) reportsPanel.classList.remove('hidden');
+  await loadStaffReports(true);
+}
+
+async function loadStaffReports(force = false) {
+  if (!state.token || !state.canHandleReports) {
+    if (reportsPanel) reportsPanel.classList.add('hidden');
+    return;
+  }
+  if (!force && state.staffReportsLoaded) {
+    renderStaffReports();
+    renderReportsSummary(state.staffReportsSummary);
+    return;
+  }
+  try {
+    const params = new URLSearchParams({ perPage: '20' });
+    if (state.staffReportsFilters.status) params.set('status', state.staffReportsFilters.status);
+    if (state.staffReportsFilters.kind) params.set('kind', state.staffReportsFilters.kind);
+
+    const res = await fetch(`${API_BASE}/platform/reports?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${state.token}` }
+    });
+    if (res.status === 403) {
+      // Izin dicabut atau peran berubah: sembunyikan panel, jangan retry.
+      state.canHandleReports = false;
+      reportsPanel.classList.add('hidden');
+      return;
+    }
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || t('err.generic'));
+
+    state.staffReports = json.data.items || [];
+    state.staffReportsSummary = json.summary || null;
+    state.staffReportsLoaded = true;
+    reportsPanel.classList.remove('hidden');
+    renderReportsSummary(state.staffReportsSummary);
+    renderStaffReports();
+  } catch (err) {
+    console.warn('Panel laporan tidak dimuat', err);
+  }
+}
+
+function renderStaffReports() {
+  if (!reportsList) return;
+  if (!state.staffReports.length) {
+    reportsList.innerHTML = `<p class="text-muted small">${escapeHtml(t('reports.empty'))}</p>`;
+    return;
+  }
+  reportsList.innerHTML = state.staffReports.map(r => `
+    <div class="platform-item">
+      <div class="notif-item-head">
+        <strong>${escapeHtml(r.reportNo || '')}</strong>
+        <span class="report-tag ${reportStatusClass(r.status)}">${escapeHtml(reportStatusLabel(r.status))}</span>
+      </div>
+      <p class="text-muted small">
+        ${escapeHtml(reportKindLabel(r.kind))} &bull; ${escapeHtml(formatDate(r.createdAt))}
+        &bull; ${escapeHtml(t('support.replies'))}: ${r.replyCount}
+        ${r.internalNoteCount ? `&bull; ${escapeHtml(t('reports.replyInternal'))}: ${r.internalNoteCount}` : ''}
+      </p>
+      <button type="button" class="btn btn-secondary btn-sm staff-report-open" data-report="${escapeAttr(r.id)}">
+        ${escapeHtml(t('reports.open'))}
+      </button>
+    </div>
+  `).join('');
+
+  reportsList.querySelectorAll('.staff-report-open').forEach(btn => {
+    btn.addEventListener('click', () => openStaffReport(btn.dataset.report));
+  });
+}
+
+/** Detalle de un tique con conversación, cambio de estado y notas internas. */
+async function openStaffReport(reportId) {
+  if (!reportsDetail) return;
+  try {
+    const data = await apiRequest(`/platform/reports/${encodeURIComponent(reportId)}`);
+    const r = data.report;
+    const allowed = data.allowedNextStatuses || [];
+    state.staffReportsOpenId = r.id;
+
+    const balasan = (data.replies || []).length
+      ? data.replies.map(x => `
+          <li class="report-reply${x.visibility === 'INTERNAL' ? ' is-internal' : ''}">
+            <p class="report-reply-tag">${escapeHtml(x.visibility === 'INTERNAL' ? t('reports.replyInternal') : t('reports.replyPublic'))}</p>
+            <p>${escapeHtml(x.body)}</p>
+            <p class="text-muted small">${escapeHtml(formatDate(x.createdAt))}</p>
+          </li>
+        `).join('')
+      : `<li class="text-muted small">${escapeHtml(t('reports.noReplies'))}</li>`;
+
+    const jejak = (data.audit || []).map(a => `
+      <li class="text-muted small">
+        ${escapeHtml(t('reports.auditLine', { action: t(`reports.action${a.action}`), date: formatDate(a.createdAt) }))}
+        ${a.toStatus ? ' &bull; ' + escapeHtml(t('reports.auditStatus', { from: a.fromStatus || '-', to: a.toStatus })) : ''}
+      </li>
+    `).join('');
+
+    const opsiStatus = allowed.length
+      ? `<label for="sd-status">${escapeHtml(t('reports.statusLabel'))}</label>
+         <select id="sd-status">
+           ${allowed.map(st => `<option value="${escapeAttr(st)}">${escapeHtml(reportStatusLabel(st))}</option>`).join('')}
+         </select>
+         <button type="button" class="btn btn-secondary btn-sm" id="btn-sd-status">${escapeHtml(t('reports.changeStatus'))}</button>`
+      : '';
+
+    reportsDetail.innerHTML = `
+      <div class="support-detail-head">
+        <h4>${escapeHtml(r.reportNo || '')}</h4>
+        <span class="report-tag ${reportStatusClass(r.status)}">${escapeHtml(reportStatusLabel(r.status))}</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-sd-close">${escapeHtml(t('reports.close'))}</button>
+      </div>
+
+      <dl class="maint-dl">
+        <dt>${escapeHtml(t('reports.reporter'))}</dt>
+        <dd>${escapeHtml(r.reporter?.fullName || '-')}${r.reporter?.email ? ' &bull; ' + escapeHtml(r.reporter.email) : ''}</dd>
+        <dt>${escapeHtml(t('reports.createdAt'))}</dt><dd>${escapeHtml(formatDate(r.createdAt))}</dd>
+      </dl>
+
+      <p class="support-body">${escapeHtml(r.body || '')}</p>
+      ${r.expected ? `<p class="text-muted small"><strong>${escapeHtml(t('reports.expected'))}:</strong> ${escapeHtml(r.expected)}</p>` : ''}
+      ${r.techContext ? `<p class="text-muted small"><strong>${escapeHtml(t('reports.techContext'))}:</strong> ${escapeHtml(Object.entries(r.techContext).map(([k, v]) => `${k}=${v}`).join(' · '))}</p>` : ''}
+
+      <h5>${escapeHtml(t('reports.repliesTitle'))}</h5>
+      <ul class="report-reply-list">${balasan}</ul>
+
+      <div class="form-group">
+        <label for="sd-reply">${escapeHtml(t('reports.replyPublic'))}</label>
+        <textarea id="sd-reply" rows="3" maxlength="2000" placeholder="${escapeAttr(t('reports.replyPlaceholder'))}"></textarea>
+        <p id="sd-reply-status" class="panel-status hidden" role="status" aria-live="polite"></p>
+        <div class="backup-btn-row">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-sd-reply-public">${escapeHtml(t('reports.sendReply'))}</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-sd-reply-internal">${escapeHtml(t('reports.sendInternal'))}</button>
+        </div>
+        <p class="text-muted small">${escapeHtml(t('reports.replyInternal'))}</p>
+        ${opsiStatus}
+      </div>
+
+      <h5>${escapeHtml(t('reports.auditTitle'))}</h5>
+      <ul class="report-audit-list">${jejak}</ul>
+    `;
+    reportsDetail.classList.remove('hidden');
+
+    document.getElementById('btn-sd-close').addEventListener('click', () => {
+      state.staffReportsOpenId = null;
+      reportsDetail.classList.add('hidden');
+      reportsDetail.innerHTML = '';
+    });
+    document.getElementById('btn-sd-reply-public').addEventListener('click', () => sendStaffReply(r.id, 'PUBLIK'));
+    document.getElementById('btn-sd-reply-internal').addEventListener('click', () => sendStaffReply(r.id, 'INTERNAL'));
+    const btnStatus = document.getElementById('btn-sd-status');
+    if (btnStatus) {
+      btnStatus.addEventListener('click', () => changeStaffReportStatus(r.id, document.getElementById('sd-status').value));
+    }
+  } catch (err) {
+    if (reportsDetail) {
+      reportsDetail.classList.remove('hidden');
+      reportsDetail.innerHTML = `<p class="panel-status error">${escapeHtml(t('reports.detailFailed', { error: err.message }))}</p>`;
+    }
+  }
+}
+
+async function sendStaffReply(reportId, visibility) {
+  const area = document.getElementById('sd-reply');
+  const statusEl = document.getElementById('sd-reply-status');
+  const body = (area?.value || '').trim();
+  if (body.length < 2) {
+    setPanelStatus(statusEl, t('reports.replyTooShort'), 'error');
+    return;
+  }
+  try {
+    await apiRequest(
+      `/platform/reports/${encodeURIComponent(reportId)}/replies`,
+      'POST',
+      { body, visibility }
+    );
+    state.staffReportsLoaded = false;
+    await loadStaffReports(true);
+    await openStaffReport(reportId);
+  } catch (err) {
+    setPanelStatus(statusEl, t('reports.replyFailed', { error: err.message }), 'error');
+  }
+}
+
+async function changeStaffReportStatus(reportId, status) {
+  if (!status) return;
+  try {
+    await apiRequest(
+      `/platform/reports/${encodeURIComponent(reportId)}/status`,
+      'POST',
+      { status }
+    );
+    state.staffReportsLoaded = false;
+    await loadStaffReports(true);
+    await openStaffReport(reportId);
+  } catch (err) {
+    const statusEl = document.getElementById('sd-reply-status');
+    setPanelStatus(statusEl, t('reports.replyFailed', { error: err.message }), 'error');
   }
 }
 
@@ -2015,6 +2491,28 @@ if (btnTestPush) {
   btnTestPush.addEventListener('click', sendMaintenanceTestPush);
 }
 
+// Bantuan & Masukan (pelapor) dan Laporan Pengguna (staf platform).
+if (supportForm) {
+  supportForm.addEventListener('submit', submitSupportReport);
+}
+if (btnSupportRefresh) {
+  btnSupportRefresh.addEventListener('click', () => loadMyReports(true));
+}
+if (btnReportsRefresh) {
+  btnReportsRefresh.addEventListener('click', () => loadStaffReports(true));
+}
+if (rpStatus) {
+  rpStatus.addEventListener('change', () => {
+    state.staffReportsFilters.status = rpStatus.value;
+    loadStaffReports(true);
+  });
+}
+if (rpKind) {
+  rpKind.addEventListener('change', () => {
+    state.staffReportsFilters.kind = rpKind.value;
+    loadStaffReports(true);
+  });
+}
 
 // Pesan dari service worker saat notifikasi push diklik / diterima.
 // Jenis push menentukan lonceng mana yang disegarkan: pengumuman organisasi

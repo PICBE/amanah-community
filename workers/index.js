@@ -5,6 +5,9 @@ import { PlatformNotificationService, NOTIFY_PERMISSION, MAINTENANCE_PERMISSION 
 import { PlatformMaintenanceService } from '../src/modules/notifications/platformMaintenanceService.js';
 import { OrganizationNotificationService } from '../src/modules/notifications/organizationNotificationService.js';
 import { OrganizationService } from '../src/modules/organization/organizationService.js';
+import { SupportReportService } from '../src/modules/support/supportReportService.js';
+// Hanya untuk ID kejadian pada galat tak terduga (tidak ada data pengguna).
+import { generateId } from '../src/core/crypto.js';
 import { vapidPublicKeyFromEnv } from '../src/modules/notifications/webpush.js';
 import { INSTITUTION_TYPES } from '../src/modules/orgs/orgService.js';
 import { exportBackup, importBackup } from '../src/modules/backup/backupService.js';
@@ -109,6 +112,9 @@ async function handleApiRequest(request, env, url, ctx) {
   });
   // Siaran dari pengelola organisasi (izin `organization:notify`, cakupan per organisasi).
   const orgNotifService = new OrganizationNotificationService(db, { env });
+  // Bantuan & Masukan: laporan pengguna + panel "Laporan Pengguna". Izinnya
+  // `platform:reports`, TERPISAH dari `platform:notify`/`platform:maintenance`.
+  const supportService = new SupportReportService(db, { env });
 
   // CORS & Security Headers
   const baseHeaders = {
@@ -222,6 +228,10 @@ async function handleApiRequest(request, env, url, ctx) {
             organizationPermissions,
             canNotifyPlatform: canNotify,
             canMaintainPlatform: canMaintain,
+            // Izin panel "Laporan Pengguna" (migrasi 0014). Sengaja ditanyakan
+            // terpisah: memegang `platform:notify` atau `platform:maintenance`
+            // tidak otomatis membuka laporan pengguna.
+            canHandleReports: supportService.hasReportsPermission(session.user.id),
             isPlatformStaff: Boolean(notifService.getStaff(session.user.id))
           }
         },
@@ -946,6 +956,57 @@ async function handleApiRequest(request, env, url, ctx) {
       return jsonResponse({ success: true, data: result }, 200, baseHeaders);
     }
 
+    /* ==============================================================
+     * BANTUAN & MASUKAN — jalur pengguna
+     *
+     * Semua rute di bawah memakai SESI, bukan ID dari body: pelapor hanya bisa
+     * membaca laporannya sendiri (`getMine` menyaring `user_id`, dan laporan
+     * orang lain dijawab 404 supaya keberadaannya tidak terbocorkan).
+     *
+     * Rute ini sengaja ditulis SEBELUM gerbang `/api/platform/*` di bawah,
+     * karena `/api/reports` bukan rute platform: setiap akun yang login boleh
+     * mengirim laporan, tanpa izin tambahan.
+     * ============================================================== */
+    if (url.pathname === '/api/reports' && request.method === 'POST') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      // Body dibaca lewat readJsonBody(): JSON rusak harus 400 dengan pesan
+      // umum, bukan 500 berisi pesan parser.
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+      const hasil = await supportService.create(session.user.id, body.data);
+      // 200 (bukan 201) untuk kiriman ulang: tidak ada tiket baru yang dibuat.
+      return jsonResponse(
+        { success: true, data: hasil.report, duplicate: hasil.duplicate },
+        hasil.duplicate ? 200 : 201,
+        baseHeaders
+      );
+    }
+
+    if (url.pathname === '/api/reports' && request.method === 'GET') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      return jsonResponse(
+        {
+          success: true,
+          data: supportService.listMine(session.user.id, {
+            page: url.searchParams.get('page'),
+            perPage: url.searchParams.get('perPage')
+          })
+        },
+        200,
+        baseHeaders
+      );
+    }
+
+    if (url.pathname.startsWith('/api/reports/') && request.method === 'GET') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const id = decodeURIComponent(url.pathname.slice('/api/reports/'.length));
+      return jsonResponse(
+        { success: true, data: supportService.getMine(session.user.id, id) },
+        200,
+        baseHeaders
+      );
+    }
+
     // --- Sisi developer/pengelola platform ---
     // Semua endpoint /api/platform/* mensyaratkan staf platform yang sah.
     // Izin diperiksa per rute di bawah: `platform:notify` untuk mengirim pesan,
@@ -985,6 +1046,12 @@ async function handleApiRequest(request, env, url, ctx) {
             permissions,
             canNotify: permissions.includes(NOTIFY_PERMISSION),
             canMaintain: permissions.includes(MAINTENANCE_PERMISSION),
+            // Panel «Laporan Pengguna»: izin `platform:reports` terpisah dari
+            // notify/maintenance, jadi frontend tidak boleh menebaknya.
+            // Ditanyakan langsung ke service: `permissionsOf()` sólo resume
+            // notify/maintenance y nunca incluiría reports, y eso dejaba el
+            // panel cerrado para todo el mundo aunque el rol tuviera el permiso.
+            canHandleReports: supportService.hasReportsPermission(session.user.id),
             regions: notifService.listRegions(),
             institutionTypes: INSTITUTION_TYPES
           }
@@ -992,6 +1059,59 @@ async function handleApiRequest(request, env, url, ctx) {
         200,
         baseHeaders
       );
+    }
+
+    /* ------------------------------------------------- Laporan pengguna (Bantuan & Masukan) */
+    // Izin `platform:reports` diperiksa di service (`assertReports`), bukan
+    // ditebak dari nama peran di sini. Tanpa izin: 403.
+    if (url.pathname === '/api/platform/reports' && request.method === 'GET') {
+      supportService.assertReports(session.user.id);
+      return jsonResponse(
+        {
+          success: true,
+          data: supportService.listForStaff({
+            status: url.searchParams.get('status'),
+            kind: url.searchParams.get('kind'),
+            page: url.searchParams.get('page'),
+            perPage: url.searchParams.get('perPage')
+          }),
+          summary: supportService.summary()
+        },
+        200,
+        baseHeaders
+      );
+    }
+
+    if (url.pathname === '/api/platform/reports/summary' && request.method === 'GET') {
+      supportService.assertReports(session.user.id);
+      return jsonResponse({ success: true, data: supportService.summary() }, 200, baseHeaders);
+    }
+
+    if (url.pathname.startsWith('/api/platform/reports/')) {
+      supportService.assertReports(session.user.id);
+      const sisa = url.pathname.slice('/api/platform/reports/'.length);
+      const [rawId, aksi] = sisa.split('/');
+      const reportId = decodeURIComponent(rawId || '');
+
+      if (!aksi && request.method === 'GET') {
+        return jsonResponse({ success: true, data: supportService.getForStaff(reportId) }, 200, baseHeaders);
+      }
+
+      if (aksi === 'status' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+        const data = supportService.changeStatus(reportId, body.data.status, session.user.id);
+        return jsonResponse({ success: true, data }, 200, baseHeaders);
+      }
+
+      if (aksi === 'replies' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+        const data = supportService.addReply(reportId, body.data.body, body.data.visibility, session.user.id);
+        return jsonResponse({ success: true, data }, 201, baseHeaders);
+      }
+
+      return jsonResponse({ success: false, error: 'Rute laporan tidak dikenal' }, 404, baseHeaders);
     }
 
     /* ------------------------------------------------- Pemeliharaan platform */
@@ -1227,7 +1347,26 @@ async function handleApiRequest(request, env, url, ctx) {
 
     return jsonResponse({ success: false, error: 'Endpoint tidak ditemukan' }, 404, baseHeaders);
   } catch (err) {
-    return jsonResponse({ success: false, error: err.message }, err.status || 400, baseHeaders);
+    // Kesalahan yang TIDAK sengaja (bukan hasil `fail()` dengan status) berarti
+    // ada yang tidak beres di server. Pengguna hanya menerima kalimat umum plus
+    // ID kejadian yang bisa disebut saat melapor lewat «Bantuan & Masukan»;
+    // pesan asli, stack, SQL, dan nama tabel tidak pernah keluar ke klien.
+    // ID yang sama ditulis ke log supaya developer bisa mencocokkannya.
+    const status = err.status;
+    if (!status) {
+      const eventId = `ERR-${generateId('').slice(-8).toUpperCase()}`;
+      console.error(`[${eventId}] Kesalahan server tak terduga:`, err && err.message ? err.message : err);
+      return jsonResponse(
+        {
+          success: false,
+          error: 'Terjadi kesalahan di server. Silakan coba lagi; bila tetap gagal, laporkan lewat Bantuan & Masukan dengan menyebut ID kejadian ini.',
+          eventId
+        },
+        500,
+        baseHeaders
+      );
+    }
+    return jsonResponse({ success: false, error: err.message }, status, baseHeaders);
   }
 }
 
