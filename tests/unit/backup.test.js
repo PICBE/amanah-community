@@ -127,7 +127,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     // Database tujuan: kosong, hanya strukturnya
     const target = createTestDatabase();
     const result = await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', {
-      organizationId: ORG_ID
+      organizationId: ORG_ID, actorUserId: USER_ID
     });
 
     assert.equal(result.result, 'SUCCESS');
@@ -141,14 +141,14 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const backup = await exportBackup(db, 'rahasia123', ORG_ID);
 
     const target = createTestDatabase();
-    await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', { organizationId: ORG_ID });
+    await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID });
     const sesudahSatu = {
       units: count(target, 'organization_units'),
       members: count(target, 'memberships'),
       orgs: count(target, 'organizations')
     };
 
-    await importBackup(backup, 'rahasia123', target, 'ses_baru', 'merge', { organizationId: ORG_ID });
+    await importBackup(backup, 'rahasia123', target, 'ses_baru', 'merge', { organizationId: ORG_ID, actorUserId: USER_ID });
     const sesudahDua = {
       units: count(target, 'organization_units'),
       members: count(target, 'memberships'),
@@ -196,9 +196,16 @@ describe('Backup & Restore — lingkup organisasi', () => {
     );
 
     // Restore ke perangkat kosong: pengelolanya harus selamat.
+    //
+    // Pelakunya adalah pengelola itu sendiri (kasus nyata: ia memulihkan backup
+    // organisasinya di HP baru). Sejak B6/B11 gagal-tertutup, berkas yang
+    // mengangkat pengelola yang akunnya belum ada di perangkat ini hanya
+    // diterima bila pelakunya akun itu sendiri atau pengelola yang sudah ada di
+    // sini — jadi memakai `USER_ID` (pemilik sumber, tidak berwenang di
+    // perangkat kosong) membuat uji ini berubah menjadi uji penolakan.
     const target = createTestDatabase();
     await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', {
-      organizationId: ORG_ID
+      organizationId: ORG_ID, actorUserId: 'usr_mgr'
     });
     assert.equal(count(target, 'organization_memberships'), 1);
     const pulih = target
@@ -221,7 +228,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
 
     // Impor kedua tidak menggandakan baris.
     await importBackup(backup, 'rahasia123', target, 'ses_baru', 'merge', {
-      organizationId: ORG_ID
+      organizationId: ORG_ID, actorUserId: USER_ID
     });
     assert.equal(count(target, 'organization_memberships'), 1);
   });
@@ -234,7 +241,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const backup = await exportBackup(db, 'rahasia123', ORG_ID);
 
     const target = createTestDatabase();
-    await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', { organizationId: ORG_ID });
+    await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID });
 
     const baris = target.prepare('SELECT name FROM organization_units WHERE id = ?').bind(UNIT_ID).first();
     assert.equal(baris.name, namaAneh, 'nilai harus utuh');
@@ -249,7 +256,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const file = await wrapPayload(payload, 'rahasia123');
 
     await assert.rejects(
-      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /tidak diizinkan/
     );
   });
@@ -267,7 +274,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const file = await wrapPayload(payload, 'rahasia123');
 
     await assert.rejects(
-      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /Kolom tidak dikenal/
     );
   });
@@ -282,7 +289,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const file = await wrapPayload(payload, 'rahasia123');
 
     await assert.rejects(
-      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /tidak diizinkan/
     );
   });
@@ -291,7 +298,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const backup = await exportBackup(db, 'rahasia123', ORG_ID);
 
     await assert.rejects(
-      () => importBackup(backup, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_LOCKED }),
+      () => importBackup(backup, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_LOCKED, actorUserId: USER_ID }),
       /tidak cocok/
     );
   });
@@ -323,7 +330,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const file = await wrapPayload(payload, 'rahasia123');
 
     await assert.rejects(
-      () => importBackup(file, 'rahasia123', target, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(file, 'rahasia123', target, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /Gagal memulihkan|CHECK/
     );
 
@@ -342,7 +349,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
   it('Sesi aktif pemohon tetap ada setelah restore', async () => {
     const backup = await exportBackup(db, 'rahasia123', ORG_ID);
 
-    await importBackup(backup, 'rahasia123', db, 'ses_aktif', 'merge', { organizationId: ORG_ID });
+    await importBackup(backup, 'rahasia123', db, 'ses_aktif', 'merge', { organizationId: ORG_ID, actorUserId: USER_ID });
 
     const sesi = db.prepare('SELECT id FROM user_sessions WHERE id = ?').bind('ses_aktif').first();
     assert.ok(sesi, 'sesi aktif tidak boleh terhapus');
@@ -352,17 +359,17 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const backup = await exportBackup(db, 'rahasia123', ORG_ID);
 
     await assert.rejects(
-      () => importBackup(backup, 'password_salah', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(backup, 'password_salah', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /Gagal mendekripsi/
     );
 
     await assert.rejects(
-      () => importBackup('{ bukan json', 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup('{ bukan json', 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /tidak valid/
     );
 
     await assert.rejects(
-      () => importBackup(JSON.stringify({ sesuatu: 1 }), 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(JSON.stringify({ sesuatu: 1 }), 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /tidak dikenali/
     );
   });
@@ -383,7 +390,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
 
     // Memulihkan ke B lewat mode empty/merge harus ditolak
     await assert.rejects(
-      () => importBackup(backupA, 'rahasia123', db, 'ses_aktif', 'merge', { organizationId: ORG_LOCKED }),
+      () => importBackup(backupA, 'rahasia123', db, 'ses_aktif', 'merge', { organizationId: ORG_LOCKED, actorUserId: USER_ID }),
       /tidak cocok/
     );
 
@@ -405,7 +412,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     };
 
     const hasil = await importBackup(backup, 'rahasia123', db, 'ses_aktif', 'empty', {
-      organizationId: ORG_ID
+      organizationId: ORG_ID, actorUserId: USER_ID
     });
 
     assert.equal(hasil.result, 'SUCCESS');
@@ -433,7 +440,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     ).bind(USER_ID, '1990-01-01', ORG_ID).run();
 
     const hasil = await importBackup(backup, 'rahasia123', target, 'ses_aktif', 'empty', {
-      organizationId: ORG_ID
+      organizationId: ORG_ID, actorUserId: USER_ID
     });
 
     assert.equal(hasil.result, 'SUCCESS');
@@ -457,7 +464,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     ).bind('org_baru', 'ORG-001', 'Nama Sebelum Restore', 'YAYASAN', USER_ID).run();
 
     const hasil = await importBackup(backup, 'rahasia123', target, 'ses_aktif', 'merge', {
-      organizationId: ORG_ID
+      organizationId: ORG_ID, actorUserId: USER_ID
     });
 
     assert.equal(hasil.result, 'SUCCESS');
@@ -486,7 +493,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     ).bind('org_lain', 'ORG-001', 'Organisasi Lain', 'YAYASAN', 'usr_lain').run();
 
     await assert.rejects(
-      () => importBackup(backup, 'rahasia123', target, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(backup, 'rahasia123', target, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /sudah dipakai organisasi lain/
     );
 
@@ -511,7 +518,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const backup = await exportBackup(db, 'rahasia123', ORG_ID);
     const target = createTestDatabase();
     const hasil = await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', {
-      organizationId: ORG_ID
+      organizationId: ORG_ID, actorUserId: USER_ID
     });
 
     assert.equal(hasil.result, 'SUCCESS');
@@ -538,7 +545,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
       const file = await wrapPayload(payload, 'rahasia123');
 
       await assert.rejects(
-        () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+        () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
         /bukan ORGANIZATION/,
         'peran ' + roleId + ' harus ditolak'
       );
@@ -559,7 +566,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const file = await wrapPayload(payload, 'rahasia123');
 
     await assert.rejects(
-      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /tidak dikenal di database tujuan/
     );
   });
@@ -577,7 +584,7 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const file = await wrapPayload(payload, 'rahasia123');
 
     await assert.rejects(
-      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /Status anggota tidak valid: AKTIF/
     );
   });
@@ -595,9 +602,427 @@ describe('Backup & Restore — lingkup organisasi', () => {
     const file = await wrapPayload(payload, 'rahasia123');
 
     await assert.rejects(
-      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID }),
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', { organizationId: ORG_ID, actorUserId: USER_ID }),
       /Kolom tidak dikenal/
     );
+  });
+
+  it('memberships organisasi lain tidak ikut terekspor (B1)', async () => {
+    // Sebelum perbaikan, `memberships` tidak ada di SCOPED_TABLES sehingga file
+    // backup satu organisasi membawa daftar anggota SEMUA organisasi.
+    db.prepare(`
+      INSERT INTO users (id, email, password_hash, full_name) VALUES (?, ?, ?, ?)
+    `).bind('usr_b', 'pemilik-b@amanah.org', 'pbkdf2_sha256$100000$cc$dd', 'Pemilik B').run();
+    db.prepare(`
+      INSERT INTO organizations (id, code, name, legal_type, created_by_user_id)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(ORG_LOCKED, 'ORG-002', 'Organisasi B', 'YAYASAN', 'usr_b').run();
+    db.prepare(`
+      INSERT INTO organization_units (id, organization_id, code, name, institution_type)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind('unt_b', ORG_LOCKED, 'MSJ-02', 'Masjid B', 'MASJID').run();
+    db.prepare(`
+      INSERT INTO memberships (id, user_id, unit_id, role_id, status, organization_id)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).bind('mbr_b', 'usr_b', 'unt_b', 'role_unit_owner', 'ACTIVE', ORG_LOCKED).run();
+
+    const payload = await decryptPayload(await exportBackup(db, 'rahasia123', ORG_ID), 'rahasia123');
+    const ids = (payload.data.memberships || []).map(m => m.id);
+
+    assert.deepEqual(ids, ['mbr_01'], 'hanya keanggotaan organisasi A yang boleh ikut');
+  });
+
+  it('Baris memberships warisan (organization_id NULL) diikutkan bila unitnya milik organisasi ini (B2)', async () => {
+    // Baris sebelum migrasi 0010 tidak punya organization_id. Menyaring dengan
+    // `organization_id = ?` saja membuatnya hilang diam-diam dari backup.
+    db.prepare(`
+      INSERT INTO memberships (id, user_id, unit_id, role_id, status, organization_id)
+      VALUES (?, ?, ?, ?, ?, NULL)
+    `).bind('mbr_lama', USER_ID, UNIT_ID, 'role_unit_treasurer', 'ACTIVE').run();
+
+    // Baris warisan yang unitnya milik organisasi lain: TIDAK boleh ikut, karena
+    // tidak ada bukti baris itu milik organisasi pemohon.
+    db.prepare(`
+      INSERT INTO users (id, email, password_hash, full_name) VALUES (?, ?, ?, ?)
+    `).bind('usr_x', 'asing@amanah.org', 'pbkdf2_sha256$100000$ee$ff', 'Pengguna Asing').run();
+    db.prepare(`
+      INSERT INTO organizations (id, code, name, legal_type, created_by_user_id)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(ORG_LOCKED, 'ORG-002', 'Organisasi B', 'YAYASAN', 'usr_x').run();
+    db.prepare(`
+      INSERT INTO organization_units (id, organization_id, code, name, institution_type)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind('unt_x', ORG_LOCKED, 'MSJ-02', 'Masjid B', 'MASJID').run();
+    db.prepare(`
+      INSERT INTO memberships (id, user_id, unit_id, role_id, status, organization_id)
+      VALUES (?, ?, ?, ?, ?, NULL)
+    `).bind('mbr_asing', 'usr_x', 'unt_x', 'role_unit_owner', 'ACTIVE').run();
+
+    const payload = await decryptPayload(await exportBackup(db, 'rahasia123', ORG_ID), 'rahasia123');
+    const ids = (payload.data.memberships || []).map(m => m.id).sort();
+
+    assert.deepEqual(ids, ['mbr_01', 'mbr_lama']);
+  });
+
+  it('Mode replace ikut menghapus baris warisan milik organisasi ini (B2)', async () => {
+    db.prepare(`
+      INSERT INTO memberships (id, user_id, unit_id, role_id, status, organization_id)
+      VALUES (?, ?, ?, ?, ?, NULL)
+    `).bind('mbr_lama', USER_ID, UNIT_ID, 'role_unit_treasurer', 'ACTIVE').run();
+
+    const backup = await exportBackup(db, 'rahasia123', ORG_ID);
+    db.prepare('DELETE FROM memberships WHERE id = ?').bind('mbr_lama').run();
+
+    const hasil = await importBackup(backup, 'rahasia123', db, 'ses_aktif', 'replace', {
+      organizationId: ORG_ID, actorUserId: USER_ID
+    });
+    assert.equal(hasil.result, 'SUCCESS');
+    assert.equal(
+      count(db, 'memberships'), 2,
+      'dua keanggotaan (satu normal, satu warisan) harus kembali setelah replace'
+    );
+  });
+
+  it('Mode merge melaporkan baris yang dilewati (B3)', async () => {
+    const backup = await exportBackup(db, 'rahasia123', ORG_ID);
+    const hasil = await importBackup(backup, 'rahasia123', db, 'ses_aktif', 'merge', {
+      organizationId: ORG_ID, actorUserId: USER_ID
+    });
+
+    assert.equal(hasil.result, 'SUCCESS');
+    assert.ok(hasil.skippedRows > 0, 'baris yang sudah ada harus dihitung sebagai dilewati');
+  });
+
+  it('Mode replace tidak menghapus pemilik organisasi yang tidak ada di file (B4)', async () => {
+    // File dibuat SEBELUM ada pengelola: isinya tidak memuat baris ORG_OWNER.
+    const backup = await exportBackup(db, 'rahasia123', ORG_ID);
+
+    db.prepare(`
+      INSERT INTO organization_memberships (id, user_id, organization_id, role_id, status)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind('omem_lokal', USER_ID, ORG_ID, 'role_org_owner', 'ACTIVE').run();
+
+    const hasil = await importBackup(backup, 'rahasia123', db, 'ses_aktif', 'replace', {
+      organizationId: ORG_ID, actorUserId: USER_ID
+    });
+
+    assert.equal(hasil.result, 'SUCCESS');
+    const pemilik = db.prepare(
+      'SELECT user_id FROM organization_memberships WHERE organization_id = ? AND role_id = ?'
+    ).bind(ORG_ID, 'role_org_owner').first();
+    assert.ok(pemilik, 'organisasi tidak boleh berakhir tanpa pemilik setelah replace');
+    assert.equal(pemilik.user_id, USER_ID);
+  });
+
+  it('Hasil impor melaporkan pemilik yang akunnya masih terkunci (B4)', async () => {
+    // Pemilik di file belum ada di perangkat tujuan: akun penampung terkunci
+    // dibuat, dan organisasi belum punya pemilik yang bisa masuk di sini.
+    db.prepare(`
+      INSERT INTO organization_memberships (id, user_id, organization_id, role_id, status)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind('omem_owner', USER_ID, ORG_ID, 'role_org_owner', 'ACTIVE').run();
+    const backup = await exportBackup(db, 'rahasia123', ORG_ID);
+
+    const target = createTestDatabase();
+    const hasil = await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', {
+      organizationId: ORG_ID, actorUserId: USER_ID
+    });
+
+    assert.deepEqual(hasil.ownerUserIds, [USER_ID]);
+    assert.deepEqual(hasil.ownerLockedIds, [USER_ID], 'pemilik belum bisa masuk di sini');
+    assert.equal(hasil.hasActiveOwner, false);
+  });
+
+  it('Pemilik yang akunnya aktif dilaporkan sebagai pemilik yang bisa masuk (B4)', async () => {
+    db.prepare(`
+      INSERT INTO organization_memberships (id, user_id, organization_id, role_id, status)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind('omem_owner', USER_ID, ORG_ID, 'role_org_owner', 'ACTIVE').run();
+    const backup = await exportBackup(db, 'rahasia123', ORG_ID);
+
+    // Perangkat yang sudah punya akun pemilik itu (kasus: restore di HP sendiri).
+    const target = createTestDatabase();
+    seed(target);
+
+    const hasil = await importBackup(backup, 'rahasia123', target, 'ses_aktif', 'empty', {
+      organizationId: ORG_ID, actorUserId: USER_ID
+    });
+
+    assert.deepEqual(hasil.ownerUserIds, [USER_ID]);
+    assert.deepEqual(hasil.ownerLockedIds, []);
+    assert.equal(hasil.hasActiveOwner, true);
+  });
+
+  it('Mode replace mempertahankan pemilik lokal dan laporannya dibaca dari database (B8)', async () => {
+    // Berkas memuat pemilik usr_owner; perangkat tujuan sudah punya pemilik lain
+    // (usr_lokal) yang tidak ada di berkas. Mode replace sengaja TIDAK menghapus
+    // baris ORG_OWNER lokal, jadi laporan "organisasi tanpa pemilik aktif" yang
+    // dihitung dari isi berkas saja akan menyesatkan.
+    db.prepare(`
+      INSERT INTO organization_memberships (id, user_id, organization_id, role_id, status)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind('omem_src', USER_ID, ORG_ID, 'role_org_owner', 'ACTIVE').run();
+    const backup = await exportBackup(db, 'rahasia123', ORG_ID);
+
+    const target = createTestDatabase();
+    target.prepare(
+      'INSERT INTO users (id, email, password_hash, full_name) VALUES (?, ?, ?, ?)'
+    ).bind('usr_lokal', 'lokal@amanah.org', 'pbkdf2_sha256$100000$11$22', 'Pemilik Lokal').run();
+    target.prepare(
+      'INSERT INTO organizations (id, code, name, legal_type, created_by_user_id) VALUES (?, ?, ?, ?, ?)'
+    ).bind(ORG_ID, 'ORG-001', 'Organisasi Lokal', 'YAYASAN', 'usr_lokal').run();
+    target.prepare(
+      'INSERT INTO organization_memberships (id, user_id, organization_id, role_id, status) VALUES (?, ?, ?, ?, ?)'
+    ).bind('omem_lokal', 'usr_lokal', ORG_ID, 'role_org_owner', 'ACTIVE').run();
+
+    // Tanpa `actorUserId`: `validateOwnerGrant()` (B6) sengaja menolak berkas
+    // yang mengangkat pemilik lain begitu pelakunya diketahui. Uji ini memeriksa
+    // jalur laporan, jadi pelakunya tidak diisi.
+    const hasil = await importBackup(backup, 'rahasia123', target, 'ses_lokal', 'replace', {
+      organizationId: ORG_ID, actorUserId: USER_ID
+    });
+
+    assert.ok(hasil.ownerUserIds.includes('usr_lokal'), 'pemilik lokal harus terlihat di laporan');
+    assert.ok(hasil.ownerUserIds.includes(USER_ID), 'pemilik dari berkas tetap dilaporkan');
+    assert.ok(hasil.ownerLockedIds.includes(USER_ID), 'akun berkas memang belum ada di perangkat ini');
+    assert.ok(!hasil.ownerLockedIds.includes('usr_lokal'), 'akun aktif tidak boleh dilaporkan terkunci');
+    assert.equal(hasil.hasActiveOwner, true, 'organisasi masih punya pemilik yang bisa masuk');
+  });
+
+  it('Ekspor tanpa menyebut organisasi ditolak, bukan mengeluarkan semua tenant', async () => {
+    await assert.rejects(
+      () => exportBackup(db, 'rahasia123'),
+      /harus menyebutkan satu organisasi/
+    );
+    await assert.rejects(
+      () => exportBackup(db, 'rahasia123', ''),
+      /harus menyebutkan satu organisasi/
+    );
+  });
+
+  it('Berkas lama tanpa organisasi asal tetap tidak bisa menulis ke organisasi lain (B7)', async () => {
+    // Berkas format lama (tanpa `_meta.organizationId`) hanya diterima di
+    // perangkat yang belum punya organisasi. Dulu cabang itu `return` sebelum
+    // `validateScopedRows()` dipanggil, sehingga baris berskop bebas menunjuk
+    // organisasi mana pun yang ikut di dalam berkas.
+    const perangkatKosong = createTestDatabase();
+    perangkatKosong.prepare(
+      'INSERT INTO users (id, email, password_hash, full_name) VALUES (?, ?, ?, ?)'
+    ).bind(USER_ID, 'owner@amanah.org', 'pbkdf2_sha256$100000$aa$bb', 'Owner Amanah').run();
+
+    const payload = {
+      _meta: { app: 'amanah-community', version: '0.2.0' },
+      data: {
+        organizations: [{
+          id: ORG_ID, code: 'ORG-001', name: 'Organisasi Owner',
+          legal_type: 'YAYASAN', created_by_user_id: USER_ID
+        }],
+        organization_units: [{
+          id: 'unt_asing', organization_id: ORG_LOCKED, code: 'MSJ-99',
+          name: 'Masjid Asing', institution_type: 'MASJID'
+        }]
+      }
+    };
+
+    await assert.rejects(
+      async () => importBackup(
+        await wrapPayload(payload, 'rahasia123'), 'rahasia123', perangkatKosong, 'ses_1', 'empty', {
+        organizationId: ORG_ID, actorUserId: USER_ID
+      }),
+      /tanpa keterangan organisasi asal/
+    );
+    assert.equal(
+      perangkatKosong.prepare(
+        'SELECT COUNT(*) AS n FROM organization_units WHERE organization_id = ?'
+      ).bind(ORG_LOCKED).first('n'),
+      0,
+      'tidak boleh ada unit yang tertulis ke organisasi lain'
+    );
+  });
+
+  it('Berkas lama tanpa organisasi asal yang menunjuk organisasi tujuan tetap diterima (B7)', async () => {
+    const perangkatKosong = createTestDatabase();
+    perangkatKosong.prepare(
+      'INSERT INTO users (id, email, password_hash, full_name) VALUES (?, ?, ?, ?)'
+    ).bind(USER_ID, 'owner@amanah.org', 'pbkdf2_sha256$100000$aa$bb', 'Owner Amanah').run();
+
+    const payload = {
+      _meta: { app: 'amanah-community', version: '0.2.0' },
+      data: {
+        organizations: [{
+          id: ORG_ID, code: 'ORG-001', name: 'Organisasi Owner',
+          legal_type: 'YAYASAN', created_by_user_id: USER_ID
+        }],
+        organization_units: [{
+          id: UNIT_ID, organization_id: ORG_ID, code: 'MSJ-01',
+          name: 'Masjid Uji', institution_type: 'MASJID'
+        }]
+      }
+    };
+
+    const hasil = await importBackup(
+      await wrapPayload(payload, 'rahasia123'), 'rahasia123', perangkatKosong, 'ses_1', 'empty', {
+        organizationId: ORG_ID, actorUserId: USER_ID
+      }
+    );
+    assert.equal(hasil.result, 'SUCCESS');
+    assert.equal(
+      perangkatKosong.prepare(
+        'SELECT COUNT(*) AS n FROM organization_units WHERE organization_id = ?'
+      ).bind(ORG_ID).first('n'),
+      1
+    );
+  });
+
+  it('Mode replace menghapus audit_logs warisan sebelum unitnya hilang (B9)', async () => {
+    // `audit_logs.unit_id` memakai ON DELETE SET NULL. Kalau unit organisasi
+    // dihapus lebih dulu, baris audit warisan (organization_id NULL) kehilangan
+    // satu-satunya petunjuk pemiliknya dan tidak pernah terhapus: mode replace
+    // menjanjikan ganti penuh, tetapi riwayat organisasi ini tetap tinggal.
+    db.prepare(
+      'INSERT INTO organizations (id, code, name, legal_type, created_by_user_id) VALUES (?, ?, ?, ?, ?)'
+    ).bind(ORG_LOCKED, 'ORG-002', 'Organisasi Lain', 'YAYASAN', USER_ID).run();
+    db.prepare(
+      'INSERT INTO organization_units (id, organization_id, code, name, institution_type) VALUES (?, ?, ?, ?, ?)'
+    ).bind('unt_asing', ORG_LOCKED, 'MSJ-02', 'Masjid Lain', 'MASJID').run();
+
+    const backup = await exportBackup(db, 'rahasia123', ORG_ID);
+
+    const audit = db.prepare(`
+      INSERT INTO audit_logs (id, unit_id, organization_id, actor_user_id, action, target_type, target_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    audit.bind('adt_lama', UNIT_ID, null, USER_ID, 'UJI', 'unit', UNIT_ID).run();
+    audit.bind('adt_asing', 'unt_asing', null, USER_ID, 'UJI', 'unit', 'unt_asing').run();
+
+    const hasil = await importBackup(backup, 'rahasia123', db, 'ses_aktif', 'replace', {
+      organizationId: ORG_ID, actorUserId: USER_ID
+    });
+    assert.equal(hasil.result, 'SUCCESS');
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE id = ?").bind('adt_lama').first('n'),
+      0,
+      'audit warisan milik organisasi ini harus ikut terhapus'
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE id = ?").bind('adt_asing').first('n'),
+      1,
+      'audit milik organisasi lain tidak boleh tersentuh'
+    );
+  });
+
+  it('Berkas yang menyelipkan pengelola tak dikenal ditolak bila pelakunya tanpa wewenang (B11)', async () => {
+    // Pelaku tidak memegang peran/pengelola apa pun, dan akun yang ditempelkan
+    // berkas tidak ada di perangkat ini. Dulu berkas seperti ini lolos:
+    // `collectReferencedUserIds()` membuat akun penampung terkunci, jadi
+    // organisasi berakhir dengan pengelola yang tidak bisa masuk.
+    // Peran sengaja bukan ORG_OWNER: kasus pemilik sudah dijaga
+    // `validateOwnerGrant()` (B6), jadi di sini yang diuji penjaga B11 untuk
+    // SEMUA peran berskop ORGANIZATION.
+    const payload = {
+      _meta: { app: 'amanah-community', version: '0.2.0', organizationId: ORG_ID },
+      data: {
+        roles: [{
+          id: 'role_org_bendahara', code: 'ORG_TREASURER', name: 'Bendahara Organisasi',
+          scope: 'ORGANIZATION'
+        }],
+        organization_memberships: [{
+          id: 'omem_selundupan', user_id: 'usr_selundupan', organization_id: ORG_ID,
+          role_id: 'role_org_bendahara', status: 'ACTIVE'
+        }]
+      }
+    };
+    const file = await wrapPayload(payload, 'rahasia123');
+
+    await assert.rejects(
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', {
+        organizationId: ORG_ID, actorUserId: 'usr_pelaku_biasa'
+      }),
+      /memberikan wewenang pengelola organisasi kepada akun lain \(usr_selundupan\) tanpa dasar/
+    );
+
+    assert.equal(count(db, 'organization_memberships'), 0, 'tidak ada pengelola yang boleh masuk');
+    assert.ok(
+      !db.prepare('SELECT 1 AS ada FROM users WHERE id = ?').bind('usr_selundupan').first(),
+      'akun penampung tidak boleh dibuat sebelum pemeriksaan lolos'
+    );
+  });
+
+  it('Nama akun di dalam berkas bukan bukti: akun penampung tetap ditolak (B11)', async () => {
+    // Tabel `users` tidak pernah ikut berkas (`EXPORT_TABLES`), jadi nama akun
+    // hanya bisa datang dari database perangkat ini. Uji ini menjaga agar
+    // pemeriksaan tidak pernah "melunak" dengan menerima identitas dari berkas:
+    // akun yang hanya punya nama di berkas tetap dianggap tidak ada.
+    const payload = {
+      _meta: { app: 'amanah-community', version: '0.2.0', organizationId: ORG_ID },
+      data: {
+        users: [{
+          id: 'usr_selundupan',
+          full_name: 'Owner Amanah',
+          is_active: 1
+        }],
+        organization_memberships: [{
+          id: 'omem_selundupan', user_id: 'usr_selundupan', organization_id: ORG_ID,
+          role_id: 'role_org_owner', status: 'ACTIVE'
+        }]
+      }
+    };
+    const file = await wrapPayload(payload, 'rahasia123');
+
+    await assert.rejects(
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', {
+        organizationId: ORG_ID, actorUserId: 'usr_pelaku_biasa'
+      }),
+      /tidak diizinkan untuk impor: users/,
+      'tabel users tidak boleh ikut berkas; identitas akun hanya dari database'
+    );
+  });
+
+  it('Pelaku boleh memulihkan baris pengelolanya sendiri (B11)', async () => {
+    const payload = {
+      _meta: { app: 'amanah-community', version: '0.2.0', organizationId: ORG_ID },
+      data: {
+        organization_memberships: [{
+          id: 'omem_aku', user_id: USER_ID, organization_id: ORG_ID,
+          role_id: 'role_org_owner', status: 'ACTIVE'
+        }]
+      }
+    };
+    const file = await wrapPayload(payload, 'rahasia123');
+
+    const hasil = await importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', {
+      organizationId: ORG_ID, actorUserId: USER_ID
+    });
+
+    assert.equal(hasil.result, 'SUCCESS');
+    assert.equal(count(db, 'organization_memberships'), 1);
+  });
+
+  it('Tanpa pelaku, pemulihan ditolak: penjagaan B11 gagal-tertutup', async () => {
+    // Dulu pemeriksaan ini dilewati bila `actorUserId` tidak dikirim, dengan
+    // alasan "skrip dan uji memanggil importBackup() langsung". Akibatnya jalur
+    // mana pun yang lupa mengisi pelaku kehilangan penjagaan B11 secara utuh.
+    // Sekarang ketiadaan pelaku adalah alasan menolak, sama seperti
+    // `validateOwnerGrant()` (B6): `importBackup()` menolak lebih dulu (§0) dan
+    // `validateEntityAccounts()` menolak lagi bila dipanggil terpisah.
+    const payload = {
+      _meta: { app: 'amanah-community', version: '0.2.0', organizationId: ORG_ID },
+      data: {
+        organization_memberships: [{
+          id: 'omem_tanpa_aktor', user_id: 'usr_selundupan', organization_id: ORG_ID,
+          role_id: 'role_org_owner', status: 'ACTIVE'
+        }]
+      }
+    };
+    const file = await wrapPayload(payload, 'rahasia123');
+
+    await assert.rejects(
+      () => importBackup(file, 'rahasia123', db, 'ses_aktif', 'empty', {
+        organizationId: ORG_ID
+      }),
+      /tanpa identitas pemulih ditolak/
+    );
+    assert.equal(count(db, 'organization_memberships'), 0, 'tidak boleh ada baris yang ditulis');
   });
 
   it('Isi backup tidak memuat password hash, token, atau kunci VAPID', async () => {
