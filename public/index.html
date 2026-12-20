@@ -380,6 +380,20 @@
             <label for="sp-expected" data-i18n="support.expectedLabel">Yang Anda harapkan (opsional)</label>
             <textarea id="sp-expected" rows="2" maxlength="2000" placeholder="Seharusnya muncul apa?" data-i18n-placeholder="support.expectedPlaceholder"></textarea>
 
+            <!-- Kontak untuk dihubungi. Keduanya OPSIONAL dan hanya dilihat
+                 pengelola platform; nomor wajib memakai kode negara (+62…). -->
+            <label for="sp-contact-phone" data-i18n="support.phoneLabel">Nomor telepon/WhatsApp (opsional)</label>
+            <input id="sp-contact-phone" type="tel" inputmode="tel" maxlength="24" autocomplete="tel"
+                   dir="ltr" placeholder="+62 812 3456 7890"
+                   data-i18n-placeholder="support.phonePlaceholder">
+            <p class="text-muted small" data-i18n="support.phoneHint">Pakai kode negara, contoh +62 812 3456 7890. Nomor ini hanya dilihat pengelola platform.</p>
+
+            <label for="sp-contact-email" data-i18n="support.contactEmailLabel">Email untuk dihubungi (opsional)</label>
+            <input id="sp-contact-email" type="email" maxlength="254" autocomplete="email"
+                   dir="ltr" placeholder="nama@contoh.com"
+                   data-i18n-placeholder="support.contactEmailPlaceholder">
+            <p class="text-muted small" data-i18n="support.contactPrivacy">Kosongkan bila tidak ingin dihubungi. Kontak tidak pernah ditampilkan di balasan publik.</p>
+
             <p id="support-status" class="panel-status hidden" role="status" aria-live="polite"></p>
 
             <button id="btn-support-send" type="submit" class="btn btn-primary" data-i18n="support.send">Kirim Laporan</button>

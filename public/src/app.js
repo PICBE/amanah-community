@@ -144,6 +144,8 @@ const supportForm = document.getElementById('support-form');
 const spKind = document.getElementById('sp-kind');
 const spBody = document.getElementById('sp-body');
 const spExpected = document.getElementById('sp-expected');
+const spContactPhone = document.getElementById('sp-contact-phone');
+const spContactEmail = document.getElementById('sp-contact-email');
 const supportStatus = document.getElementById('support-status');
 const supportList = document.getElementById('support-list');
 const supportDetail = document.getElementById('support-detail');
@@ -1790,6 +1792,32 @@ async function submitSupportReport(e) {
   }
 
   const btn = document.getElementById('btn-support-send');
+
+  // Nomor telepon diperiksa di klien lebih dulu supaya pelapor tidak menunggu
+  // perjalanan ke server hanya untuk tahu bahwa kodenya kurang. Aturannya
+  // SAMA dengan server (E.164): hanya `+`, digit, dan pemisah yang dibuang.
+  // Nomor lokal seperti 0812… sengaja TIDAK ditebak negaranya — kita tidak
+  // tahu pelapor ada di mana, jadi lebih baik bertanya daripada mengarang.
+  const phoneRaw = (spContactPhone?.value || '').trim();
+  let contactPhone = null;
+  if (phoneRaw) {
+    const bersih = (phoneRaw.startsWith('00') ? '+' + phoneRaw.slice(2) : phoneRaw)
+      .replace(/[\s\-.()]/g, '');
+    if (!/^\+[1-9]\d{6,14}$/.test(bersih)) {
+      setPanelStatus(supportStatus, t('support.phoneInvalid'), 'error');
+      spContactPhone.focus();
+      return;
+    }
+    contactPhone = bersih;
+  }
+
+  const emailRaw = (spContactEmail?.value || '').trim();
+  if (emailRaw && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailRaw)) {
+    setPanelStatus(supportStatus, t('support.emailInvalid'), 'error');
+    spContactEmail.focus();
+    return;
+  }
+
   if (btn) btn.disabled = true;
   setPanelStatus(supportStatus, t('common.loading'), 'info');
 
@@ -1804,6 +1832,8 @@ async function submitSupportReport(e) {
       kind: spKind.value,
       body,
       expected: (spExpected.value || '').trim() || null,
+      contactPhone,
+      contactEmail: emailRaw || null,
       clientKey: submitSupportReport.pendingKey,
       techContext: {
         appVersion: state.appVersion || undefined,
@@ -2232,6 +2262,33 @@ async function openStaffReport(reportId) {
          <button type="button" class="btn btn-secondary btn-sm" id="btn-sd-status">${escapeHtml(t('reports.changeStatus'))}</button>`
       : '';
 
+    // Kontak pelapor. Nomor hanya menjadi tautan bila server sudah memastikan
+    // bentuknya E.164 (`whatsappUrl` null berarti nomornya tidak sah, jadi teks
+    // biasa). Email memakai mailto dengan subjek nomor tiket supaya staf yang
+    // membalas tidak kehilangan konteks laporan mana yang sedang dibahas.
+    // Server menaruhnya di `report.contact`; tingkat atas tetap dibaca sebagai
+    // cadangan kalau bentuk responsnya berubah.
+    const kontak = r.contact || data.contact || {};
+    const barisKontak = [];
+    if (kontak.phone) {
+      const nomor = escapeHtml(kontak.phone);
+      const wa = kontak.whatsappUrl
+        ? ` <a href="${escapeAttr(kontak.whatsappUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('reports.contactWhatsapp'))}</a>`
+        : '';
+      barisKontak.push(
+        `<dt>${escapeHtml(t('reports.contactPhone'))}</dt><dd><a href="tel:${escapeAttr(kontak.phone)}" dir="ltr">${nomor}</a>${wa}</dd>`
+      );
+    }
+    if (kontak.email) {
+      const subjek = encodeURIComponent(`${t('support.reportNo')} ${r.reportNo || ''}`.trim());
+      barisKontak.push(
+        `<dt>${escapeHtml(t('reports.contactEmail'))}</dt><dd><a href="mailto:${escapeAttr(kontak.email)}?subject=${escapeAttr(subjek)}" dir="ltr">${escapeHtml(kontak.email)}</a></dd>`
+      );
+    }
+    const contactBlock = barisKontak.length
+      ? `<dl class="maint-dl report-contact">${barisKontak.join('')}</dl>`
+      : `<p class="text-muted small">${escapeHtml(t('reports.contactNone'))}</p>`;
+
     reportsDetail.innerHTML = `
       <div class="support-detail-head">
         <h4><span class="report-no" dir="ltr">${escapeHtml(r.reportNo || '')}</span></h4>
@@ -2245,6 +2302,8 @@ async function openStaffReport(reportId) {
         <dd>${escapeHtml(r.reporter?.fullName || '-')}${r.reporter?.email ? ' &bull; ' + escapeHtml(r.reporter.email) : ''}</dd>
         <dt>${escapeHtml(t('reports.createdAt'))}</dt><dd>${escapeHtml(formatDate(r.createdAt))}</dd>
       </dl>
+
+      ${contactBlock}
 
       <p class="support-body">${escapeHtml(r.body || '')}</p>
       ${r.expected ? `<p class="text-muted small"><strong>${escapeHtml(t('reports.expected'))}:</strong> ${escapeHtml(r.expected)}</p>` : ''}

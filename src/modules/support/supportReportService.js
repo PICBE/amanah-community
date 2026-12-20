@@ -72,6 +72,7 @@ export const EXPECTED_MAX = 2000;
 export const REPLY_MAX = 2000;
 export const PAGE_MAX = 50;
 export const PAGE_DEFAULT = 20;
+export const EMAIL_MAX = 254;
 
 /**
  * Batas kiriman per jam per akun. Sengaja rendah: laporan dukungan adalah jalur
@@ -122,6 +123,77 @@ function bersihkanTeks(value, maks) {
     .replace(/\n{4,}/g, '\n\n\n')
     .trim();
   return teks.slice(0, maks);
+}
+
+/* ------------------------------------------------------- kontak pelapor */
+
+/**
+ * Nomor telepon E.164, format internasional.
+ *
+ *   `+` diikuti 7–15 digit, tanpa spasi/tanda hubung.
+ *   Contoh sah: +6281234567890, +60123456789, +966501234567
+ *   Ditolak:   081234567890 (tanpa kode negara), +62 812 3456 7890 (berspasi
+ *              sebelum dinormalkan), +0123456 (kode negara tidak diawali 0).
+ *
+ * Yang SENGAJA tidak dilakukan: menebak kode negara dari nomor lokal. `0812...`
+ * bisa berarti Indonesia, tetapi juga nomor lain di negara lain; mengubahnya
+ * otomatis berarti mengarang data kontak yang tidak pernah diketik pelapor.
+ * Klien yang ingin menolong boleh menyarankan awalan, tetapi keputusan tetap
+ * pada pelapor — server hanya menerima atau menolak.
+ */
+export const E164_RE = /^\+[1-9]\d{6,14}$/;
+
+/**
+ * Normalkan nomor telepon ke E.164, atau null bila kosong.
+ * Spasi, tanda hubung, titik, dan kurung dibuang (manusia menulis nomor dengan
+ * pemisah); `00` di awal diubah menjadi `+` karena itu bentuk internasional
+ * lain yang sama artinya. Selain itu TIDAK ada perubahan lain.
+ *
+ * @throws galat 400 bila nomor ada tetapi bukan E.164 yang sah.
+ */
+export function normalizePhoneE164(raw) {
+  if (raw === null || raw === undefined) return null;
+  const asli = String(raw).trim();
+  if (!asli) return null;
+
+  // `00` di awal adalah bentuk lain dari `+` (mis. 0062... -> +62...).
+  let kandidat = asli.startsWith('00') ? `+${asli.slice(2)}` : asli;
+  // Buang pemisah yang biasa diketik orang, bukan digit.
+  kandidat = kandidat.replace(/[\s\-.()]/g, '');
+
+  if (!E164_RE.test(kandidat)) {
+    throw fail(
+      'Nomor telepon harus memakai format internasional dengan kode negara, ' +
+        'contoh: +62 812 3456 7890. Nomor lokal seperti 0812… belum menyebut negaranya.'
+    );
+  }
+  return kandidat;
+}
+
+/**
+ * Email kontak pelapor. OPSIONAL; bila diisi hanya dirapikan (huruf kecil) dan
+ * diperiksa bentuknya secara longgar — sengaja tidak ada validasi RFC penuh,
+ * karena tujuan kolom ini adalah «bisa dibalas», bukan menjadi gerbang keras
+ * bagi pelapor yang sedang kesulitan.
+ */
+export function normalizeContactEmail(raw) {
+  if (raw === null || raw === undefined) return null;
+  const teks = String(raw).trim();
+  if (!teks) return null;
+  if (teks.length > EMAIL_MAX || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(teks)) {
+    throw fail('Format email tidak valid, contoh: nama@contoh.com');
+  }
+  return teks;
+}
+
+/**
+ * Tautan WhatsApp dari nomor E.164 (tanpa tanda `+`).
+ * `null` bila laporannya tidak punya nomor yang sah — jadi panel staf tidak
+ * pernah menampilkan tombol yang tautannya salah.
+ */
+export function whatsappLink(phone) {
+  if (!phone || !E164_RE.test(String(phone).trim())) return null;
+  return `https://wa.me/${String(phone).trim().slice(1)}`;
 }
 
 /**
@@ -269,6 +341,13 @@ export class SupportReportService {
 
     const expected = bersihkanTeks(input.expected, EXPECTED_MAX) || null;
 
+    // Kontak pelapor: keduanya OPSIONAL. Divalidasi di sini (bukan di rute),
+    // jadi setiap pemanggil baru ikut aturan yang sama. Nomor lokal tanpa kode
+    // negara ditolak dengan pesan yang menyebut contohnya, bukan dikonversi
+    // diam-diam.
+    const contactPhone = normalizePhoneE164(input.contactPhone);
+    const contactEmail = normalizeContactEmail(input.contactEmail);
+
     // Idempotensi: kunci dari klien (UUID). Tidak wajib, tetapi bila dikirim
     // harus berformat aman dan dianggap unik per akun.
     let clientKey = null;
@@ -318,8 +397,9 @@ export class SupportReportService {
         this.db
           .prepare(
             `INSERT INTO support_reports
-               (id, user_id, kind, body, expected, tech_context, client_key, status, report_no)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'DITERIMA', ?)`
+               (id, user_id, kind, body, expected, tech_context, client_key, status, report_no,
+                contact_email, contact_phone)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'DITERIMA', ?, ?, ?)`
           )
           .bind(
             id,
@@ -329,7 +409,9 @@ export class SupportReportService {
             expected,
             tech ? JSON.stringify(tech) : null,
             clientKey,
-            nomor
+            nomor,
+            contactEmail,
+            contactPhone
           )
           .run();
         this.recordAudit({ reportId: id, actorId: userId, action: 'CREATED', toStatus: 'DITERIMA' });
@@ -620,7 +702,14 @@ export class SupportReportService {
         closedAt: row.closed_at || null,
         reporter: pelapor
           ? { email: pelapor.email || null, fullName: pelapor.full_name || null }
-          : null
+          : null,
+        // Kontak yang diketik pelapor sendiri untuk dihubungi. Hanya jalur staf
+        // ini yang membacanya; toPublic() tidak pernah memilih kedua kolom.
+        contact: {
+          email: row.contact_email || null,
+          phone: row.contact_phone || null,
+          whatsappUrl: whatsappLink(row.contact_phone)
+        }
       },
       replies: balasan.map((r) => ({
         id: r.id,
