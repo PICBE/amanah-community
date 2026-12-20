@@ -1,7 +1,7 @@
 {
   "name": "Amanah Community",
   "short_name": "Amanah",
-  "description": "Platform PWA Multi-Komunitas dan Multi-Lembaga",
+  "description": "Platform organisasi, lembaga, dan komunitas",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#155e45",
