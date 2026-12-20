@@ -150,7 +150,13 @@ export class AuthService {
    */
   async login({ identifier, password, deviceName, userAgent, ipAddress }) {
     if (!identifier || !password) {
-      throw new Error('Identitas login dan password wajib diisi');
+      // Permintaan yang tidak lengkap adalah kesalahan pemanggil, bukan
+      // kesalahan server: diberi status 400 supaya workers/index.js tidak
+      // mengubahnya menjadi 500 «kesalahan tak terduga» dengan ID kejadian.
+      // Pesannya tetap netral dan tidak menyebut akun mana pun.
+      const err = new Error('Identitas login dan password wajib diisi');
+      err.status = 400;
+      throw err;
     }
 
     const cleanIdentifier = identifier.trim().toLowerCase();

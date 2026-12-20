@@ -13,6 +13,13 @@ const __dirname = dirname(__filename);
 export class D1DatabaseAdapter {
   constructor(filePath = ':memory:') {
     this.db = new DatabaseSync(filePath);
+    // SQLite-only: D1 tidak pernah menolak tulisan karena kunci berkas, tetapi
+    // berkas .sqlite lokal dipakai bersama server dev dan uji/E2E yang membuka
+    // file yang sama untuk memberi peran. Tanpa busy_timeout, tulisan yang
+    // bertabrakan langsung gagal dengan "database is locked" — dan karena galat
+    // ini dilempar sebagai 500, satu permintaan biasa bisa tampak seperti bug
+    // aplikasi. 3 detik cukup: transaksi di sini hanya milidetik.
+    if (filePath !== ':memory:') this.db.exec('PRAGMA busy_timeout = 3000');
   }
 
   exec(sql) {

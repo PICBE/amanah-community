@@ -104,11 +104,13 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 
 - [`docs/identitas-proyek.md`](docs/identitas-proyek.md) — teks identitas resmi dalam empat bahasa
 - [`docs/dukungan-bahasa.md`](docs/dukungan-bahasa.md) — cara kerja i18n dan cara memverifikasinya
+- [`docs/white-paper/white-paper-v1.0-rekonstruksi.md`](docs/white-paper/white-paper-v1.0-rekonstruksi.md) — White Paper Edisi 1.0, direkonstruksi dari PDF dengan status implementasi per bagian
 - [`docs/deployment/domain-plan.md`](docs/deployment/domain-plan.md) — rencana domain tanpa deployment
 - [`docs/security/sesi-dan-token.md`](docs/security/sesi-dan-token.md) — mekanisme sesi yang benar-benar ada
 - [`docs/security/lupa-password.md`](docs/security/lupa-password.md) — rancangan pemulihan kata sandi yang **belum** dibuat, beserta prasyaratnya
 - [`docs/oss/claude-for-oss.md`](docs/oss/claude-for-oss.md) — bahan pendaftaran program, terverifikasi
 - [`docs/decisions/0001-arsitektur-dan-stack.md`](docs/decisions/0001-arsitektur-dan-stack.md) — ADR arsitektur
+- [`docs/decisions/0002-peran-organisasi.md`](docs/decisions/0002-peran-organisasi.md) — ADR peran tingkat organisasi (`organization_memberships`), **masih usulan**; aturan backfill dan `PRAGMA foreign_keys` belum diputuskan
 
 ## Berkontribusi dan melaporkan masalah
 

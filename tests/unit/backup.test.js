@@ -1,7 +1,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestDatabase } from '../../src/core/db.js';
-import { exportBackup, importBackup } from '../../src/modules/backup/backupService.js';
+import { exportBackup, importBackup, checkAllowlistAgainstSchema } from '../../src/modules/backup/backupService.js';
 
 const ORG_ID = 'org_owner_01';
 const ORG_LOCKED = 'org_locked_01';
@@ -156,6 +156,74 @@ describe('Backup & Restore — lingkup organisasi', () => {
     };
 
     assert.deepEqual(sesudahDua, sesudahSatu, 'impor kedua tidak boleh menambah baris');
+  });
+
+  it('Peran tingkat organisasi ikut terekspor dan terpulihkan (ADR 0002)', async () => {
+    // Pengelola organisasi kedua: hanya ada di organization_memberships, tidak
+    // punya keanggotaan unit sama sekali. Sejak Fase 2, dialah satu-satunya
+    // sumber wewenang tingkat organisasi — kalau tidak ikut backup, restore ke
+    // perangkat baru meninggalkan organisasi tanpa pengelola.
+    db.prepare(`
+      INSERT INTO users (id, email, phone, password_hash, full_name)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind('usr_mgr', 'pengelola@amanah.org', '08120000000',
+      'pbkdf2_sha256$100000$cc$dd', 'Pengelola Organisasi').run();
+
+    db.prepare(`
+      INSERT INTO organizations (id, code, name, legal_type, created_by_user_id)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(ORG_LOCKED, 'ORG-002', 'Organisasi Lain', 'YAYASAN', 'usr_mgr').run();
+
+    db.prepare(`
+      INSERT INTO organization_memberships (id, user_id, organization_id, role_id, status)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind('omem_01', 'usr_mgr', ORG_ID, 'role_org_owner', 'ACTIVE').run();
+
+    // Baris organisasi lain: tidak boleh ikut terekspor.
+    db.prepare(`
+      INSERT INTO organization_memberships (id, user_id, organization_id, role_id, status)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind('omem_asing', 'usr_mgr', ORG_LOCKED, 'role_org_owner', 'ACTIVE').run();
+
+    const backup = await exportBackup(db, 'rahasia123', ORG_ID);
+    const payload = await decryptPayload(backup, 'rahasia123');
+
+    assert.ok(payload.data.organization_memberships, 'tabel harus ada di payload');
+    assert.deepEqual(
+      payload.data.organization_memberships.map(r => r.id),
+      ['omem_01'],
+      'hanya pengelola organisasi ini yang diekspor'
+    );
+
+    // Restore ke perangkat kosong: pengelolanya harus selamat.
+    const target = createTestDatabase();
+    await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', {
+      organizationId: ORG_ID
+    });
+    assert.equal(count(target, 'organization_memberships'), 1);
+    const pulih = target
+      .prepare('SELECT user_id, organization_id, role_id, status FROM organization_memberships')
+      .first();
+    assert.equal(pulih.role_id, 'role_org_owner');
+    assert.equal(pulih.status, 'ACTIVE');
+    assert.equal(pulih.organization_id, ORG_ID);
+
+    // Wewenangnya benar-benar berfungsi di database hasil restore.
+    const peran = target
+      .prepare(
+        `SELECT r.code AS code FROM organization_memberships om
+         JOIN roles r ON r.id = om.role_id
+         WHERE om.user_id = ? AND om.organization_id = ? AND om.status = 'ACTIVE'`
+      )
+      .bind('usr_mgr', ORG_ID)
+      .first();
+    assert.ok(peran && peran.code === 'ORG_OWNER', 'pengelola harus tetap ORG_OWNER');
+
+    // Impor kedua tidak menggandakan baris.
+    await importBackup(backup, 'rahasia123', target, 'ses_baru', 'merge', {
+      organizationId: ORG_ID
+    });
+    assert.equal(count(target, 'organization_memberships'), 1);
   });
 
   it('Nilai berisi karakter SQL dan apostrof tersimpan sebagai data biasa', async () => {
@@ -424,6 +492,33 @@ describe('Backup & Restore — lingkup organisasi', () => {
 
     assert.equal(count(target, 'organizations'), 1, 'database tujuan harus utuh setelah penolakan');
     assert.equal(count(target, 'organization_units'), 0, 'tidak ada unit yang boleh masuk');
+  });
+
+  it('Allowlist tabel backup sama persis dengan skema nyata', () => {
+    // Ekspor memakai SELECT *, jadi kolom yang lupa didaftarkan di TABLE_COLUMNS
+    // tidak membuat ekspor gagal — impornya yang menolak seluruh file. Uji ini
+    // menangkap selisih itu lebih awal (kasus nyata: audit_logs.organization_id).
+    const selisih = checkAllowlistAgainstSchema(db);
+    assert.deepEqual(selisih, [], 'ada kolom skema yang tidak cocok dengan allowlist');
+  });
+
+  it('File backup buatan sendiri bisa dipulihkan utuh, termasuk audit_logs', async () => {
+    db.prepare(`
+      INSERT INTO audit_logs (id, unit_id, organization_id, actor_user_id, action, target_type, target_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind('adt_01', UNIT_ID, ORG_ID, USER_ID, 'UNIT_CREATE', 'unit', UNIT_ID).run();
+
+    const backup = await exportBackup(db, 'rahasia123', ORG_ID);
+    const target = createTestDatabase();
+    const hasil = await importBackup(backup, 'rahasia123', target, 'ses_baru', 'empty', {
+      organizationId: ORG_ID
+    });
+
+    assert.equal(hasil.result, 'SUCCESS');
+    assert.equal(count(target, 'audit_logs'), 1, 'baris audit_logs harus ikut pulih');
+    const audit = target.prepare('SELECT organization_id, action FROM audit_logs').first();
+    assert.equal(audit.organization_id, ORG_ID);
+    assert.equal(audit.action, 'UNIT_CREATE');
   });
 
   it('Isi backup tidak memuat password hash, token, atau kunci VAPID', async () => {

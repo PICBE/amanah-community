@@ -1,8 +1,10 @@
 /* Tangkap layar dasbor setelah membuat dua unit, untuk diperiksa secara visual. */
 import puppeteer from 'puppeteer-core';
+import { siapkanServer, cariChrome } from './server-uji.mjs';
 
-const BASE = process.argv[2] || 'http://127.0.0.1:8787';
-const CHROME = process.env.CHROME;
+const srv = await siapkanServer(process.argv[2]);
+const BASE = srv.baseUrl;
+const CHROME = cariChrome();
 const stamp = Date.now().toString(36);
 const email = `lihat-${stamp}@contoh.id`;
 
@@ -42,4 +44,5 @@ await page.waitForFunction(() => document.querySelectorAll('#units-list .unit-ca
 
 await page.screenshot({ path: '.hefesto/capturas/dasbor.png', fullPage: true });
 await browser.close();
+await srv.matikan();
 console.log('OK .hefesto/capturas/dasbor.png');

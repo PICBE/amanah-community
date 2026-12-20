@@ -308,6 +308,81 @@ describe('Siaran notifikasi organisasi (pengelola organisasi)', () => {
     assert.equal(tanpaLogin.status, 401);
   });
 
+  it('pengelola organisasi tanpa keanggotaan unit tetap bisa mengirim dan menerima', async () => {
+    // ADR 0002 Fase 3 (migrasi 0012): wewenang siaran pindah ke
+    // `organization_memberships`. Skenario ini adalah kasusnya — pengelola
+    // organisasi yang TIDAK menjadi anggota unit mana pun. Sebelum perbaikan,
+    // pengumumannya ditolak 400 ("Unit asal tidak berada di ...") dan ia tidak
+    // pernah menerima pengumumannya sendiri.
+    const pengelola = await daftarDanMasuk('orgowner-i@contoh.id', 'Pengelola I');
+    const org = await buatOrganisasi(pengelola, 'Yayasan I');
+    db.prepare('DELETE FROM memberships WHERE user_id = ?').bind(pengelola.userId).run();
+
+    const sisaUnit = db
+      .prepare('SELECT COUNT(*) AS n FROM memberships WHERE user_id = ?')
+      .bind(pengelola.userId)
+      .first();
+    assert.equal(sisaUnit.n, 0, 'pengelola tidak lagi anggota unit');
+    const sisaOrg = db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM organization_memberships
+          WHERE user_id = ? AND organization_id = ? AND status = 'ACTIVE'`
+      )
+      .bind(pengelola.userId, org.organizationId)
+      .first();
+    assert.equal(sisaOrg.n, 1, 'ORG_OWNER tetap ada');
+
+    // Tanpa `unitId`: sah, karena wewenangnya tingkat organisasi.
+    const kirim = await apiCall('/api/organization/notifications', {
+      method: 'POST',
+      headers: pengelola.headers,
+      body: { organizationId: org.organizationId, title: 'Rapat pengurus', body: 'Minggu pukul 09.00' }
+    });
+    assert.equal(kirim.status, 201, JSON.stringify(kirim.data));
+    assert.equal(kirim.data.data.recipient_count, 1, 'hanya pengelola sendiri');
+
+    // Dengan `unitId`: seluruh unit organisasi boleh jadi unit asal, bukan
+    // hanya unit tempat ia kebetulan menjadi anggota.
+    const kirimUnit = await apiCall('/api/organization/notifications', {
+      method: 'POST',
+      headers: pengelola.headers,
+      body: {
+        organizationId: org.organizationId,
+        unitId: org.unitId,
+        title: 'Kerja bakti',
+        body: 'Sabtu pukul 07.00'
+      }
+    });
+    assert.equal(kirimUnit.status, 201, JSON.stringify(kirimUnit.data));
+
+    const daftar = await apiCall('/api/user/organization-notifications', { headers: pengelola.headers });
+    assert.equal(daftar.status, 200);
+    assert.equal(daftar.data.data.notifications.length, 2, 'pengelola menerima pengumumannya sendiri');
+
+    // Riwayat panel pengelola juga terisi.
+    const riwayat = await apiCall(
+      `/api/organization/notifications?organization_id=${org.organizationId}`,
+      { headers: pengelola.headers }
+    );
+    assert.equal(riwayat.status, 200);
+    assert.equal(riwayat.data.recipientCount, 1);
+  });
+
+  it('peran UNIT OWNER saja tidak lagi berwenang mengirim (tercabut oleh 0012)', async () => {
+    const pemilik = await daftarDanMasuk('owner-j1@contoh.id', 'Owner J1');
+    const unitOwner = await daftarDanMasuk('unitowner-j2@contoh.id', 'Unit Owner J2');
+    const org = await buatOrganisasi(pemilik, 'Masjid J');
+    // Hanya keanggotaan UNIT (OWNER), tanpa organization_memberships.
+    tambahAnggota(org.unitId, unitOwner.userId, 'OWNER');
+
+    const kirim = await apiCall('/api/organization/notifications', {
+      method: 'POST',
+      headers: unitOwner.headers,
+      body: { organizationId: org.organizationId, title: 'Coba', body: 'Dari unit owner' }
+    });
+    assert.equal(kirim.status, 403, JSON.stringify(kirim.data));
+  });
+
   it('menonaktifkan siaran menyembunyikannya dari anggota', async () => {
     const owner = await daftarDanMasuk('owner-h@contoh.id', 'Owner H');
     const org = await buatOrganisasi(owner, 'Organisasi H');

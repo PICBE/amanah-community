@@ -22,13 +22,14 @@ import { generateId } from '../../core/crypto.js';
 // password_hash, dan skemanya mewajibkan keduanya terisi (password_hash NOT NULL,
 // CHECK email/telepon). Anggota cukup dirujuk lewat user_id di `memberships`;
 // akun nyata sudah ada di database tujuan sebelum restore dijalankan.
-const EXPORT_TABLES = [
+export const EXPORT_TABLES = [
   'roles',
   'permissions',
   'role_permissions',
   'organizations',
   'organization_units',
   'memberships',
+  'organization_memberships',
   'institution_profiles',
   'member_profiles',
   'audit_logs',
@@ -52,6 +53,7 @@ const PRIMARY_KEYS = {
   organizations: ['id'],
   organization_units: ['id'],
   memberships: ['id'],
+  organization_memberships: ['id'],
   institution_profiles: ['unit_id'],
   member_profiles: ['user_id'],
   audit_logs: ['id'],
@@ -62,6 +64,7 @@ const PRIMARY_KEYS = {
 // Tabel yang punya kolom organization_id (jadi disaring saat ekspor).
 const SCOPED_TABLES = new Set([
   'organization_units',
+  'organization_memberships',
   'institution_profiles',
   'member_profiles',
   'audit_logs'
@@ -84,17 +87,33 @@ const TABLE_COLUMNS = {
     'id', 'user_id', 'unit_id', 'role_id', 'status',
     'created_at', 'updated_at', 'organization_id'
   ],
+  // Peran tingkat organisasi (ADR 0002, migrasi 0010). Tanpa tabel ini, backup
+  // yang dipulihkan ke perangkat baru kehilangan seluruh pengelola organisasi —
+  // dan sejak Fase 2 merekalah satu-satunya sumber wewenang tingkat organisasi.
+  organization_memberships: [
+    'id', 'user_id', 'organization_id', 'role_id', 'status',
+    'created_at', 'updated_at'
+  ],
+  // Sama seperti audit_logs: `organization_id` ditambahkan migrasi 0007 dan ikut
+  // terkirim oleh `SELECT *`, jadi harus ada di allowlist supaya impor tidak
+  // menolak profil lembaga/anggota milik file backup sendiri.
   institution_profiles: [
-    'unit_id', 'address', 'region', 'district', 'village',
+    'unit_id', 'organization_id', 'address', 'region', 'district', 'village',
     'phone', 'email', 'description', 'created_at', 'updated_at'
   ],
   member_profiles: [
-    'user_id', 'birth_date', 'gender', 'address', 'updated_at'
+    'user_id', 'organization_id', 'birth_date', 'gender', 'address', 'updated_at'
   ],
   // Identitas saja: email, telepon, dan password_hash TIDAK pernah diimpor dari file.
   users: ['id', 'full_name', 'is_active', 'created_at', 'updated_at'],
+  // `organization_id` masuk sejak migrasi 0007 (backup berskop organisasi).
+  // Ekspor memakai `SELECT *`, jadi kolom itu IKUT terkirim di file; tanpa
+  // didaftarkan di sini, setiap impor ditolak "Kolom tidak dikenal pada tabel
+  // audit_logs: organization_id" — backup buatan aplikasi sendiri tidak bisa
+  // dipulihkan. Gejalanya dulu tertutup karena uji E2E tidak mengirim konteks
+  // organisasi sehingga selalu berhenti lebih awal di 403.
   audit_logs: [
-    'id', 'unit_id', 'actor_user_id', 'action', 'target_type',
+    'id', 'unit_id', 'organization_id', 'actor_user_id', 'action', 'target_type',
     'target_id', 'diff_json', 'ip_address', 'created_at'
   ],
   schema_migrations: ['file_name', 'applied_at']
@@ -106,7 +125,10 @@ const MAX_TABLES = 200;
 
 const VALID_GENDER = new Set(['L', 'P']);
 const VALID_STATUS = new Set(['ACTIVE', 'INVITED', 'SUSPENDED', 'RESIGNED']);
-const VALID_SCOPE = new Set(['PLATFORM', 'UNIT']);
+// 'ORGANIZATION' masuk sejak migrasi 0010 (peran tingkat organisasi, ADR 0002).
+// Tanpa ini, restore file backup yang berisi peran ORG_OWNER ditolak dengan
+// "Scope peran tidak valid: ORGANIZATION".
+const VALID_SCOPE = new Set(['PLATFORM', 'UNIT', 'ORGANIZATION']);
 
 /* ------------------------------------------------------------------ helpers util */
 
@@ -186,6 +208,7 @@ function collectReferencedUserIds(payload, tablesToImport) {
   const sources = {
     organizations: ['created_by_user_id'],
     memberships: ['user_id'],
+    organization_memberships: ['user_id'],
     member_profiles: ['user_id'],
     audit_logs: ['actor_user_id']
   };
@@ -298,6 +321,39 @@ function ensurePlaceholderUsers(db, userIds) {
     }
   }
   return dibuat;
+}
+
+/* ------------------------------------------------------------------ keep in sync */
+
+/**
+ * Daftar tabel/kolom di atas adalah allowlist yang harus SAMA dengan skema nyata.
+ * Ekspor memakai `SELECT *`, jadi setiap kolom baru yang ditambahkan migrasi
+ * otomatis ikut di file backup — dan impor akan menolaknya sebagai "kolom tidak
+ * dikenal" kalau allowlist ketinggalan. Itulah bug yang membuat file backup
+ * buatan aplikasi sendiri tidak bisa dipulihkan (audit_logs.organization_id,
+ * migrasi 0007). Fungsi ini memeriksa keduanya terhadap `PRAGMA table_info`
+ * supaya selisihnya ketahuan di uji, bukan saat pengguna memulihkan data.
+ *
+ * @param {import('../core/db.js').D1DatabaseAdapter} db
+ * @returns {Array<{table: string, missingInAllowlist: string[], missingInSchema: string[]}>}
+ */
+export function checkAllowlistAgainstSchema(db) {
+  const selisih = [];
+  for (const table of EXPORT_TABLES) {
+    const info = db.prepare(`PRAGMA table_info("${table}")`).all();
+    const diSkema = (info.results || []).map((c) => c.name);
+    if (diSkema.length === 0) {
+      selisih.push({ table, missingInAllowlist: [], missingInSchema: ['(tabel tidak ada di skema)'] });
+      continue;
+    }
+    const allowed = TABLE_COLUMNS[table] || [];
+    const missingInAllowlist = diSkema.filter((c) => !allowed.includes(c));
+    const missingInSchema = allowed.filter((c) => !diSkema.includes(c));
+    if (missingInAllowlist.length > 0 || missingInSchema.length > 0) {
+      selisih.push({ table, missingInAllowlist, missingInSchema });
+    }
+  }
+  return selisih;
 }
 
 /* ------------------------------------------------------------------ validasi payload */
@@ -523,10 +579,13 @@ export async function importBackup(backupJson, password, db, aktifSessionId = nu
   let totalImported = 0;
   let placeholderCount = 0;
   const tablesImported = {};
-  // Id organisasi yang benar-benar dipakai di database tujuan. Biasanya sama
-  // dengan id di file; bisa berbeda bila organisasi yang sama sudah ada dengan
-  // code yang sama tetapi id baru (instalasi ulang lalu restore).
-  let targetOrgId = null;
+  // Id organisasi yang benar-benar dipakai di database tujuan, dipetakan dari id
+  // di file. Biasanya sama; bisa berbeda bila organisasi yang sama sudah ada
+  // dengan code yang sama tetapi id baru (instalasi ulang lalu restore).
+  // Pemetaan, bukan satu nilai tunggal: file backup memuat SEMUA baris
+  // `organizations` (tabel itu tidak berskop), jadi menyimpan satu id saja
+  // membuat seluruh baris anak ditulis ke organisasi terakhir yang diproses.
+  const orgIdMap = new Map();
 
   try {
     db.exec('BEGIN IMMEDIATE');
@@ -567,7 +626,7 @@ export async function importBackup(backupJson, password, db, aktifSessionId = nu
           if (jumlah > 0) inserted += jumlah;
           const orgNyata = db.prepare('SELECT id FROM organizations WHERE id = ?').bind(row.id).first()
             || db.prepare('SELECT id FROM organizations WHERE code = ?').bind(row.code).first();
-          if (orgNyata && orgNyata.id) targetOrgId = orgNyata.id;
+          if (orgNyata && orgNyata.id) orgIdMap.set(row.id, orgNyata.id);
           continue;
         }
 
@@ -578,8 +637,11 @@ export async function importBackup(backupJson, password, db, aktifSessionId = nu
         // Bila organisasi di database tujuan punya id berbeda dari file,
         // baris anak harus menunjuk organisasi yang nyata itu, bukan id lama.
         let rowData = row;
-        if (targetOrgId && backupOrgId && targetOrgId !== backupOrgId && row.organization_id === backupOrgId) {
-          rowData = { ...row, organization_id: targetOrgId };
+        if (row.organization_id && orgIdMap.has(row.organization_id)) {
+          const idNyata = orgIdMap.get(row.organization_id);
+          if (idNyata !== row.organization_id) {
+            rowData = { ...row, organization_id: idNyata };
+          }
         }
 
         const placeholders = colList.map(() => '?').join(', ');

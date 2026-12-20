@@ -4,6 +4,7 @@ import { RbacService } from '../src/modules/rbac/rbacService.js';
 import { PlatformNotificationService, NOTIFY_PERMISSION, MAINTENANCE_PERMISSION } from '../src/modules/notifications/platformNotificationService.js';
 import { PlatformMaintenanceService } from '../src/modules/notifications/platformMaintenanceService.js';
 import { OrganizationNotificationService } from '../src/modules/notifications/organizationNotificationService.js';
+import { OrganizationService } from '../src/modules/organization/organizationService.js';
 import { vapidPublicKeyFromEnv } from '../src/modules/notifications/webpush.js';
 import { INSTITUTION_TYPES } from '../src/modules/orgs/orgService.js';
 import { exportBackup, importBackup } from '../src/modules/backup/backupService.js';
@@ -46,10 +47,14 @@ const CSP = [
  * ============================================================== */
 const UNIT_VIEW_PERMISSION = 'unit:view';
 const UNIT_PROFILE_PERMISSION = 'unit:edit';
-// Menambah unit pada organisasi yang sudah ada memerlukan kewenangan mengubah
-// data unit di organisasi itu. `unit:edit` adalah izin yang benar-benar ada dan
-// ditegakkan; melihat saja (`unit:view`) tidak cukup.
-const UNIT_MANAGE_PERMISSIONS = ['unit:edit'];
+// Menambah unit adalah tindakan TINGKAT ORGANISASI, bukan tindakan di dalam satu
+// unit (ADR 0002 Fase 2). Izinnya `organization:unit:create` (migrasi 0011) dan
+// dibaca dari `organization_memberships` lewat `hasOrganizationPermission()`.
+// Sebelumnya di sini tertulis `unit:edit`: cukup menjadi OWNER di salah satu
+// unit untuk menambah unit di seluruh organisasi, dan itu justru kebocoran yang
+// ditutup Fase 2. Mengubah profil unit tetap memakai `unit:edit`
+// (`UNIT_PROFILE_PERMISSION`) karena itu memang tindakan di dalam unit.
+const UNIT_MANAGE_PERMISSIONS = ['organization:unit:create'];
 
 export default {
   async fetch(request, env, ctx) {
@@ -90,6 +95,10 @@ async function handleApiRequest(request, env, url, ctx) {
   const authService = new AuthService(db, { env });
   const orgService = new OrgService(db);
   const rbacService = new RbacService(db);
+  // Panel "Pengelola Organisasi" (ADR 0002 Fase 5): ringkasan, daftar anggota,
+  // dan pemberian/pencabutan peran organisasi. Semua wewenangnya dibaca dari
+  // `organization_memberships` lewat RbacService, bukan dari peran unit.
+  const organizationService = new OrganizationService(db);
   // Dipakai juga oleh /api/auth/me, jadi harus dibuat sebelum rute mana pun di bawah.
   const notifService = new PlatformNotificationService(db, { env });
   // Tab Pemeliharaan: diagnostik, pratinjau penerima, push uji, riwayat tindakan.
@@ -191,6 +200,17 @@ async function handleApiRequest(request, env, url, ctx) {
       // Daftar izin yang benar-benar dimiliki, supaya frontend bisa menampilkan
       // tab panel developer tanpa menebak dari nama peran.
       const platformPermissions = notifService.permissionsOf(session.user.id);
+      // Izin tingkat ORGANISASI per organisasi (ADR 0002 Fase 4). Frontend butuh
+      // ini untuk tahu di organisasi mana tombol backup boleh ditekan: sejak
+      // migrasi 0013 izin backup hanya dipegang pengelola organisasi, jadi
+      // menyalakan tombol untuk semua pengguna yang login hanya menghasilkan
+      // 403. Hanya kode izin yang dikirim, bukan struktur peran internal.
+      const organizations = await rbacService.listUserOrganizations(session.user.id);
+      const organizationPermissions = {};
+      for (const org of organizations) {
+        const access = await rbacService.getOrganizationPermissions(session.user.id, org.organization_id);
+        organizationPermissions[org.organization_id] = access ? access.permissions : [];
+      }
       return jsonResponse(
         {
           success: true,
@@ -199,6 +219,7 @@ async function handleApiRequest(request, env, url, ctx) {
             units,
             memberProfile: notifService.getMemberProfile(session.user.id),
             permissions: platformPermissions,
+            organizationPermissions,
             canNotifyPlatform: canNotify,
             canMaintainPlatform: canMaintain,
             isPlatformStaff: Boolean(notifService.getStaff(session.user.id))
@@ -280,14 +301,18 @@ async function handleApiRequest(request, env, url, ctx) {
     // 5a. Orgs: Daftar organisasi yang unitnya diikuti pengguna
     if (url.pathname === '/api/orgs' && request.method === 'GET') {
       if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
-      const units = await rbacService.listUserUnits(session.user.id);
-      const seen = new Map();
-      for (const u of units) {
-        if (!seen.has(u.organization_id)) {
-          seen.set(u.organization_id, { id: u.organization_id, name: u.organization_name });
-        }
-      }
-      return jsonResponse({ success: true, data: Array.from(seen.values()) }, 200, baseHeaders);
+      // Sumber daftar organisasi adalah `listUserOrganizations()`, bukan
+      // keanggotaan unit saja: setelah ADR 0002 Fase 2, pengelola organisasi
+      // boleh tidak menjadi anggota unit mana pun. Versi lama menyusun daftar
+      // dari `listUserUnits()`, sehingga organisasi yang dikelola orang seperti
+      // itu tidak pernah muncul dan kedua panel organisasi di peramban tidak
+      // punya kandidat untuk diperiksa (panel tetap tertutup).
+      const organizations = await rbacService.listUserOrganizations(session.user.id);
+      const data = organizations.map((o) => ({
+        id: o.organization_id,
+        name: o.organization_name
+      }));
+      return jsonResponse({ success: true, data }, 200, baseHeaders);
     }
 
     // 5b. Units: Daftar unit lembaga milik pengguna
@@ -850,6 +875,77 @@ async function handleApiRequest(request, env, url, ctx) {
       );
     }
 
+    /* ==============================================================
+     * PANEL PENGELOLA ORGANISASI (ADR 0002 Fase 5)
+     *
+     * Semua rute di bawah menerima `organization_id` dari klien, tetapi
+     * `OrganizationService` memverifikasinya ulang terhadap
+     * `organization_memberships`: organisasi yang tidak dikelola pengguna
+     * menghasilkan 403, bukan data. Wewenang per tindakan:
+     *
+     *   - `GET  /api/organization/me`      → `organization:member:view`
+     *   - `GET  /api/organization/members` → `organization:member:view`
+     *   - `POST /api/organization/roles`   → `organization:role:assign`
+     *   - `DELETE /api/organization/roles` → `organization:role:assign`
+     *
+     * Didaftarkan SEBELUM gerbang `/api/platform/*` karena bukan rute platform,
+     * dan setelah rute notifikasi organisasi supaya tidak ada pola yang saling
+     * menutupi (`/api/organization/notifications` lebih spesifik).
+     * ============================================================== */
+
+    // Ringkasan organisasi yang dikelola pengguna (data, unit, pengelola).
+    if (url.pathname === '/api/organization/me' && request.method === 'GET') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const organizationId =
+        url.searchParams.get('organization_id') || url.searchParams.get('organizationId');
+      const summary = await organizationService.getOrganizationSummary(session.user.id, organizationId);
+      return jsonResponse({ success: true, data: summary }, 200, baseHeaders);
+    }
+
+    // Daftar anggota organisasi + peran yang bisa diberikan.
+    if (url.pathname === '/api/organization/members' && request.method === 'GET') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const organizationId =
+        url.searchParams.get('organization_id') || url.searchParams.get('organizationId');
+      const result = await organizationService.listOrganizationMembers(
+        session.user.id,
+        organizationId
+      );
+      return jsonResponse({ success: true, data: result }, 200, baseHeaders);
+    }
+
+    // Berikan peran organisasi.
+    if (url.pathname === '/api/organization/roles' && request.method === 'POST') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+      const result = await organizationService.assignOrganizationRole({
+        actorUserId: session.user.id,
+        organizationId: body.data.organizationId ?? body.data.organization_id,
+        roleCode: body.data.roleCode ?? body.data.role_code ?? body.data.role,
+        targetUserId: body.data.userId ?? body.data.user_id,
+        email: body.data.email
+      });
+      return jsonResponse({ success: true, data: result }, 201, baseHeaders);
+    }
+
+    // Cabut peran organisasi. DELETE dengan body (bukan query string) supaya
+    // email pengguna tidak berakhir di log akses; `readJsonBody` tetap dipakai
+    // agar bentuk permintaannya sama dengan POST.
+    if (url.pathname === '/api/organization/roles' && request.method === 'DELETE') {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+      const result = await organizationService.revokeOrganizationRole({
+        actorUserId: session.user.id,
+        organizationId: body.data.organizationId ?? body.data.organization_id,
+        roleCode: body.data.roleCode ?? body.data.role_code ?? body.data.role,
+        targetUserId: body.data.userId ?? body.data.user_id,
+        email: body.data.email
+      });
+      return jsonResponse({ success: true, data: result }, 200, baseHeaders);
+    }
+
     // --- Sisi developer/pengelola platform ---
     // Semua endpoint /api/platform/* mensyaratkan staf platform yang sah.
     // Izin diperiksa per rute di bawah: `platform:notify` untuk mengirim pesan,
@@ -1022,10 +1118,15 @@ async function handleApiRequest(request, env, url, ctx) {
         );
       }
 
-      // Periksa izin backup export pada unit konteks yang sudah diverifikasi.
-      const hasExportPerm = await rbacService.hasPermission(
+      // Periksa izin backup export pada TINGKAT ORGANISASI (ADR 0002 Fase 4).
+      // Dulu di sini `hasPermission(userId, context.unitId, …)`: cukup menjadi
+      // OWNER di satu unit untuk mengunduh data seluruh organisasi. Sejak
+      // migrasi 0013 izinnya hanya dipegang ORG_OWNER dan dibaca dari
+      // `organization_memberships`, jadi yang berhak adalah pengelola
+      // organisasi — termasuk yang bukan anggota unit mana pun.
+      const hasExportPerm = await rbacService.hasOrganizationPermission(
         session.user.id,
-        context.unitId,
+        context.organizationId,
         'organization:backup:export'
       );
       if (!hasExportPerm) {
@@ -1089,10 +1190,12 @@ async function handleApiRequest(request, env, url, ctx) {
         );
       }
 
-      // Periksa izin backup import pada unit konteks yang sudah diverifikasi.
-      const hasImportPerm = await rbacService.hasPermission(
+      // Periksa izin backup import pada TINGKAT ORGANISASI (ADR 0002 Fase 4).
+      // Alasannya sama dengan export: memulihkan berkas menimpa data seluruh
+      // organisasi, bukan satu unit.
+      const hasImportPerm = await rbacService.hasOrganizationPermission(
         session.user.id,
-        context.unitId,
+        context.organizationId,
         'organization:backup:import'
       );
       if (!hasImportPerm) {

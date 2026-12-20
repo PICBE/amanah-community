@@ -27,10 +27,35 @@ export class OrgService {
     }
 
     const orgId = generateId('org');
-    this.db.prepare(`
-      INSERT INTO organizations (id, code, name, legal_type, description, created_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).bind(orgId, cleanCode, name.trim(), legalType || null, description || null, createdByUserId).run();
+    const statements = [
+      this.db.prepare(`
+        INSERT INTO organizations (id, code, name, legal_type, description, created_by_user_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).bind(orgId, cleanCode, name.trim(), legalType || null, description || null, createdByUserId)
+    ];
+
+    // ADR 0002 Fase 2: wewenang tingkat organisasi hanya dibaca dari
+    // `organization_memberships`. Tanpa baris ini, organisasi yang dibuat
+    // SETELAH migrasi 0010 lahir tanpa pengelola — pembuatnya sendiri tidak
+    // bisa menambah unit kedua karena `isBootstrap` hanya berlaku untuk unit
+    // pertama. Karena itu pemberian ORG_OWNER ikut ditulis dalam transaksi yang
+    // sama dengan organisasinya (satu batch), bukan dua tulisan terpisah.
+    if (createdByUserId) {
+      statements.push(
+        this.db.prepare(`
+          INSERT OR IGNORE INTO organization_memberships
+            (id, user_id, organization_id, role_id, status)
+          SELECT ?, ?, ?, 'role_org_owner', 'ACTIVE'
+          WHERE EXISTS (SELECT 1 FROM roles WHERE id = 'role_org_owner')
+        `).bind(generateId('omem'), createdByUserId, orgId)
+      );
+    }
+
+    if (typeof this.db.batch === 'function') {
+      this.db.batch(statements);
+    } else {
+      for (const statement of statements) statement.run();
+    }
 
     return {
       id: orgId,
