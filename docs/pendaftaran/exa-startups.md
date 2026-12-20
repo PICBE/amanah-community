@@ -16,7 +16,7 @@ Formulir ini menyaring lewat pemeriksaan otomatis. Beberapa jawaban **tidak bole
 | Hal | Kenyataan proyek per hari ini | Konsekuensi |
 |---|---|---|
 | "What are you building with Exa?" | Kode proyek **belum memakai Exa sama sekali** (tidak ada `EXA_API_KEY`, tidak ada panggilan ke API Exa di `workers/`, `src/`, atau `public/`). | Jangan tulis "we already use Exa in production". Tulis rencana pemakaian yang spesifik, atau pakai Exa dulu beberapa jam lalu daftar. |
-| Company website | `https://amanah-community.com/` terdaftar sebagai domain resmi, tetapi **belum menunjuk ke aplikasi ini** (lihat `docs/deployment/domain-plan.md`). `app.amanah-community.com` masih rencana. | Kalau situsnya kosong, pemeriksaan otomatis bisa gagal. Pilihan jujur: pakai URL repositori, atau deploy halaman status singkat dulu. |
+| Company website | `https://amanah-community.com/` terdaftar sebagai domain resmi, tetapi **belum menunjuk ke aplikasi ini** (lihat `docs/deployment/domain-plan.md`). Halaman statis sudah siap di `site/` (satu halaman, empat bahasa) dan **belum dideploy** — rencana deploy ada di `docs/deployment/landing-page.md`. `app.amanah-community.com` masih rencana. | Kalau situsnya kosong, pemeriksaan otomatis bisa gagal. Pilihan jujur: deploy `site/` dulu (satu langkah `wrangler deploy`, keputusan pemilik), atau pakai URL repositori. |
 | Tahap pendanaan | Proyek tahap awal, belum ada pendanaan. | Pilih **Bootstrapped — Or not raised yet**. Jangan mengaku punya investor. |
 | Status produk | Fondasi Sprint 1–5, **belum ada deployment produksi dan belum ada pengguna aktif terverifikasi**. | Jangan menulis "dipakai N masjid". |
 
