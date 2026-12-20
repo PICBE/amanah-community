@@ -417,12 +417,69 @@ function validateRow(table, row) {
       if (!VALID_GENDER.has(val)) throw new Error('Gender tidak valid: ' + val);
     }
 
-    if (table === 'memberships' && col === 'status' && val) {
+    // organization_memberships memakai himpunan status yang sama (migrasi 0010
+    // menyalin CHECK-nya dari memberships). Sebelum ini hanya `memberships` yang
+    // diperiksa, sehingga status ngawur pada peran tingkat organisasi lolos
+    // validasi lalu berhenti sebagai "Gagal memulihkan data: CHECK constraint failed".
+    if ((table === 'memberships' || table === 'organization_memberships') && col === 'status' && val) {
       if (!VALID_STATUS.has(val)) throw new Error('Status anggota tidak valid: ' + val);
     }
 
     if (table === 'roles' && col === 'scope' && val) {
       if (!VALID_SCOPE.has(val)) throw new Error('Scope peran tidak valid: ' + val);
+    }
+  }
+}
+
+/**
+ * Pastikan setiap baris `organization_memberships` menunjuk peran berskop
+ * ORGANIZATION yang benar-benar dikenal (di database tujuan atau di file itu
+ * sendiri).
+ *
+ * Dua kegagalan ditutup di sini:
+ * 1. Esktalasi wewenang: peran PLATFORM atau UNIT ditempelkan ke baris peran
+ *    organisasi. Baris itu dibaca `rbacService.getOrganizationPermissions()`
+ *    sebagai sumber wewenang organisasi, jadi file backup yang diubah manual
+ *    bisa memberi wewenang lintas unit kepada orang yang salah.
+ * 2. Peran yang tidak ada sama sekali: tanpa pemeriksaan ini restore berhenti
+ *    dengan "FOREIGN KEY constraint failed" yang tidak menjelaskan apa pun.
+ *
+ * Peran yang ikut dikirim file tetap diterima asalkan scope-nya ORGANIZATION,
+ * supaya backup yang membawa peran organisasi tambahan tidak ikut ditolak.
+ */
+function validateOrganizationRoles(payload, tablesToImport, db) {
+  if (!tablesToImport.includes('organization_memberships')) return;
+
+  const scopePeran = new Map();
+
+  // Peran di file (diproses lebih dulu: isinya yang akan dipulihkan).
+  for (const row of payload.data.roles || []) {
+    if (row && row.id) scopePeran.set(row.id, row.scope || null);
+  }
+
+  // Peran yang sudah ada di database tujuan, untuk id yang tidak ada di file.
+  const perluTanyaDb = (payload.data.organization_memberships || [])
+    .map(r => r && r.role_id)
+    .filter(id => id && !scopePeran.has(id));
+  for (const roleId of new Set(perluTanyaDb)) {
+    const baris = db.prepare('SELECT scope FROM roles WHERE id = ?').bind(roleId).first();
+    scopePeran.set(roleId, baris ? baris.scope : null);
+  }
+
+  for (const row of payload.data.organization_memberships || []) {
+    if (!row || !row.role_id) continue;
+    const scope = scopePeran.get(row.role_id);
+    if (!scope) {
+      throw new Error(
+        'Peran pada organization_memberships tidak dikenal di database tujuan: ' + row.role_id +
+        '. Impor dibatalkan agar tidak ada wewenang yang hilang separuh.'
+      );
+    }
+    if (scope !== 'ORGANIZATION') {
+      throw new Error(
+        'Peran ' + row.role_id + ' berskop ' + scope + ', bukan ORGANIZATION, dan tidak boleh ' +
+        'dipakai sebagai peran tingkat organisasi.'
+      );
     }
   }
 }
@@ -570,6 +627,18 @@ export async function importBackup(backupJson, password, db, aktifSessionId = nu
       validateRow(table, row);
     }
   }
+
+  // 7b. Esktalasi wewenang lewat file backup (ADR 0002 §2).
+  //
+  // `organization_memberships` adalah SATU-SATUNYA sumber wewenang tingkat
+  // organisasi sejak Fase 2. Sebelum ini `role_id`-nya tidak diperiksa sama
+  // sekali: file yang diubah manual bisa menuliskan peran PLATFORM
+  // (mis. `role_platform_admin`) atau peran UNIT (mis. `role_unit_owner`) ke
+  // baris peran organisasi, lalu restore mengembalikannya sebagai wewenang
+  // penuh atas organisasi. Yang dijaga di sini hanya bentuk datanya — bukan
+  // siapa berhak memulihkan (itu urusan rute) — karena validasi bentuk harus
+  // berlaku walau rute lupa memeriksanya.
+  validateOrganizationRoles(payload, tablesToImport, db);
 
   // 8. Kumpulkan user_id yang dirujuk file, supaya akun yang belum ada di database
   // tujuan bisa dibuat sebagai penampung terkunci sebelum baris lain dimasukkan.
