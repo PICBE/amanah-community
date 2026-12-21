@@ -22,7 +22,7 @@ fondasinya sudah bisa diuji dan dibaca.
 | Rama kerja | `feat/finance-module`, ujung `bcb0701` |
 | Titik cabang | `d96e233` — jadi rama ini **belum** memuat commit CI/landing terbaru dari `main` |
 | Dasar-dasar ini di origin? | **Tidak.** `feat/finance-module`, `feat/exa-search-kode`, `feat/exa-search` hanya lokal |
-| `npm test` | **290/290 lulus, 0 gagal** — baseline murni tanpa WIP Exa |
+| `npm test` | **325/325 lulus, 0 gagal** di pohon kerja ini (2026-12-25), sudah termasuk 16 uji keuangan + 19 uji inventaris. Checkout bersih `main` = **290** |
 
 Perubahan yang **belum di-commit** di pohon kerja (semuanya milik modul ini):
 
@@ -72,11 +72,21 @@ berkasnya).
   — satu-satunya cara mengoreksi transaksi di periode yang sudah ditutup;
   mengembalikan `status` (`APPROVED` bila transaksi asal `SIMPLE`, `PENDING`
   bila `STRICT`) dan `affectsBalance` (lihat §4.1 dokumen keamanan)
+- `voidTransaction({ organizationId, transactionId, actorUserId, reason })`
+  — APPROVED → VOID; ditolak 409 `PERIOD_LOCKED` bila tanggalnya di periode CLOSED
+- `rejectTransaction({ organizationId, transactionId, actorUserId, reason })`
+  — PENDING → REJECTED; **tidak** dikunci periode karena tidak mengubah saldo
 - Galat selalu `FinanceError(message, status, code)`
 
-Belum ada `approveTransaction`: pembalik `PENDING` dari mode STRICT saat ini
-menunggu, tetapi belum ada fungsi layanan yang menyetujuinya. Itu lubang
-pertama yang harus ditutup saat rute ditulis.
+`approveTransaction` dan `voidTransaction` sama-sama memanggil `assertNotLocked`
+dengan tanggal transaksi asal. Alasannya: saat tutup buku hanya baris APPROVED
+yang dikunci (`locked_period_id`), jadi transaksi PENDING bertanggal periode
+tertutup masih bisa "menyelinap" masuk hitungan bila disetujui belakangan —
+angka yang sudah dilaporkan ke donatur berubah tanpa jejak tutup buku. VOID
+punya masalah yang sama dari arah sebaliknya: ia mengeluarkan baris APPROVED dari
+saldo. Keduanya kini ditolak `409 PERIOD_LOCKED`; satu-satunya jalan koreksi
+tetap `createReversal` di periode yang masih terbuka. `rejectTransaction`
+sengaja tidak dikunci karena saldo tidak tersentuh.
 
 ### `src/modules/inventory/inventoryService.js` (406 baris)
 
@@ -133,9 +143,11 @@ Batas SQLite lain: `CHECK (... IN (...))` tidak bisa ditambahkan lewat
    Belum ada `/api/finance/*` dan `/api/inventory/*`.
 2. **UI.** `public/` belum punya satu layar pun untuk buku kas, tutup buku,
    atau stok opname; belum ada kunci i18n baru.
-3. **Uji otomatis modul ini.** Tidak ada `tests/unit/finance*` atau
-   `tests/integration/finance-*`. Angka 290/290 hanya berarti tidak ada
-   regresi pada yang lama; perilaku tutup buku/opname belum diuji.
+3. **Rute HTTP modul ini sudah diuji, layanannya belum sepenuhnya.**
+   `tests/unit/finance-service.test.js` dan `tests/unit/inventory-service.test.js`
+   ada dan hijau; yang belum: rute `/api/finance/*` dan `/api/inventory/*`
+   (belum ditulis) dan uji integrasinya, plus `closePeriod` yang gagal di
+   tengah transaksi.
 4. **Izin di tingkat rute.** Izin sudah disemai di database, tapi belum ada
    pemetaan rute → izin seperti modul lain.
 5. **`print_templates` belum dipakai** di mana pun. `logo_file_id` menunjuk
@@ -154,11 +166,29 @@ Batas SQLite lain: `CHECK (... IN (...))` tidak bisa ditambahkan lewat
    tutup buku atomik (gagal di tengah → ROLLBACK), transaksi di periode CLOSED
    ditolak, `createReversal` menulis baris baru di periode OPEN, opname COMPLETED
    tidak bisa diubah, isolasi tenant (organisasi lain → 404, bukan 403).
-   **Sudah sebagian (2026-12-24):** `tests/unit/finance-service.test.js` menutup
-   kunci periode, `reopenPeriod` 403/404/alasan-pendek, pembalik SIMPLE vs
-   STRICT, isolasi tenant, dan penolakan tanggal terkunci — 10 uji, 329 total
-   suite hijau. Belum ada uji untuk `inventoryService` (opname) dan untuk
-   atomisitas `closePeriod` saat gagal di tengah.
+   **Sudah (2026-12-25):** `tests/unit/finance-service.test.js` = 16 uji
+   (kunci periode, `reopenPeriod` 403/404/alasan-pendek, pembalik SIMPLE vs
+   STRICT, isolasi tenant, penolakan tanggal terkunci, dan **atomisitas
+   `closePeriod`**: galat saat menulis audit di tengah → ROLLBACK, nol
+   `finance_periods`, `locked_period_id` tetap `NULL`).
+   `tests/unit/inventory-service.test.js` = 19 uji (opname, isolasi tenant,
+   COMPLETED tidak bisa diubah, selesai dua kali 409, dan tanda `ADJUSTMENT`).
+   Hal yang paling mahal dari daftar ini sudah tertutup; yang tetap terbuka
+   hanya uji lewat rute HTTP setelah rutenya ada.
+
+   **2026-12-26:** uji unit keuangan naik ke 39 (dari 16). Tambahan menutup
+   `getSettings`, `recordTransaction`, dan aturan `approve` / `reject` / `void`
+   yang belum punya uji: hanya `PENDING` yang bisa disetujui/ditolak, hanya
+   `APPROVED` yang bisa di-`VOID`, pembuat tidak bisa menyetujui sendiri (403
+   `SELF_APPROVAL_FORBIDDEN`), audit gagal saat approval → baris tetap `PENDING`,
+   alasan minimal 3 karakter, dan baris transaksi **tidak pernah dihapus** oleh
+   penolakan maupun pembatalan. Total suite: **348/348**.
+
+2b. **Sebelum menulis rute**, baca §7a `docs/security/keuangan-otorisasi.md`:
+   lapisan layanan tidak memeriksa izin sama sekali, jadi rute yang lupa
+   memetakan `finance:record` / `finance:approve` / `finance:view` /
+   `finance:settings` akan membuat siapa pun yang login bisa mencatat dan
+   menyetujui transaksi.
 3. Sambungkan rute per kelompok: baca (`finance:view`, `inventory:view`),
    tulis (`finance:record`, `inventory:record`), lalu tindakan berisiko
    (`finance:close`, `finance:period:reopen`, `inventory:stocktake`). Pola rute
@@ -176,8 +206,9 @@ Batas SQLite lain: `CHECK (... IN (...))` tidak bisa ditambahkan lewat
 - **Jangan commit berkas Exa di rama ini.** Keduanya hidup di
   `feat/exa-search-kode`; kalau di-commit di sini juga, merge akan bentrok.
 - **Angka uji di dokumentasi mengikuti kenyataan.** README/CONTRIBUTING memuat
-  «290 tes» per 2026-12-24; kalau suite berubah, angka itu ikut diperbarui.
-  Checkout bersih `main` memberi **290**.
+  «290 tes» per 2026-12-24 (checkout bersih `main`); pohon kerja modul ini
+  (2026-12-25) memberi **325**. Kalau suite berubah, angka di README/CHANGELOG
+  itu ikut diperbarui.
   **Angka 319 hanya berlaku saat WIP Exa ikut ter-commit di working tree; baseline murni = 290.**
 - **`jalankan-semua.mjs` (E2E) lebih lama dari batas 3 menit per perintah.**
   Jalankan per berkas; masing-masing lulus sendiri-sendiri.

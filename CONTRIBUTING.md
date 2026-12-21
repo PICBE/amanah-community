@@ -29,7 +29,9 @@ Semua perubahan harus lulus tes sebelum diajukan.
 npm test
 ```
 
-Per 2026-12-18 suite berisi 103 tes dan semuanya lulus. Jangan mengirim perubahan yang menurunkan angka itu, dan jangan menonaktifkan tes dengan `skip` untuk membuat suite hijau.
+Per 2026-12-24 suite berisi 290 tes dan semuanya lulus. Jangan mengirim perubahan yang menurunkan angka itu, dan jangan menonaktifkan tes dengan `skip` untuk membuat suite hijau.
+
+> Angka 319 hanya berlaku bila WIP Exa ikut ter-commit di working tree; baseline murni = 290.
 
 Tes E2E berjalan di atas dev server yang sedang hidup:
 

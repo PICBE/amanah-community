@@ -36,6 +36,16 @@ const ORG_ROLE_REOPEN = 'ORG_OWNER';
 /** Batas baris per halaman daftar; bukan pagination penuh, hanya pengaman. */
 const MAX_ROWS = 500;
 
+/**
+ * Ambang mode ketat bila organisasi belum punya baris `finance_settings`.
+ * Angkanya HARUS sama dengan `DEFAULT 1000000` di migrasi 0019: kalau berbeda,
+ * organisasi baru akan berperilaku lain sebelum dan sesudah setelannya dibuat.
+ */
+const DEFAULT_STRICT_THRESHOLD = 1000000;
+
+/** Panjang minimal teks yang diminta sebagai alasan penolakan. */
+const MIN_REASON = 3;
+
 export class FinanceError extends Error {
   constructor(message, status = 400, code = 'FINANCE_ERROR') {
     super(message);
@@ -632,6 +642,361 @@ export class FinanceService {
       affectsBalance: reversalStatus === 'APPROVED',
       approvedBy: approverId,
       description: text
+    };
+  }
+
+  /* ------------------------------------------------------------ pengaturan */
+
+  /** Mode persetujuan organisasi, atau default jika belum ada baris settings. */
+  getSettings({ organizationId }) {
+    const row = this.db.prepare(`
+      SELECT approval_mode, strict_threshold, require_separate_approver
+      FROM finance_settings WHERE organization_id = ?
+    `).bind(organizationId).first();
+    if (!row) {
+      return {
+        approvalMode: 'SIMPLE',
+        strictThreshold: DEFAULT_STRICT_THRESHOLD,
+        requireSeparateApprover: true
+      };
+    }
+    return {
+      approvalMode: row.approval_mode,
+      strictThreshold: Number(row.strict_threshold),
+      requireSeparateApprover: Number(row.require_separate_approver) === 1
+    };
+  }
+
+  /* -------------------------------------------------------- catat transaksi */
+
+  /**
+   * Catat transaksi baru (IN / OUT).
+   *
+   * - Tanggal tidak boleh jatuh di periode CLOSED (`assertNotLocked`).
+   * - Nominal ≥ ambang mode ketat → lahir PENDING meski organisasi SIMPLE.
+   * - Transaksi akun RESTRICTED butuh `restriction_purpose` yang sama persis.
+   * - Pembuat tidak boleh menyetujui sendiri: STRICT → PENDING, SIMPLE → APPROVED.
+   */
+  async recordTransaction({
+    organizationId,
+    accountId,
+    direction,
+    amount,
+    occurredOn,
+    description,
+    categoryId = null,
+    counterparty = null,
+    unitId = null,
+    restrictionPurpose = null,
+    clientKey = null,
+    actorUserId,
+    now = Date.now()
+  }) {
+    if (!organizationId || !actorUserId) {
+      throw new FinanceError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+    if (direction !== 'IN' && direction !== 'OUT' && direction !== 'TRANSFER') {
+      throw new FinanceError('Arah transaksi tidak dikenal', 400, 'INVALID_DIRECTION');
+    }
+    if (!Number.isInteger(amount) || amount <= 0) {
+      throw new FinanceError('Nominal harus bilangan bulat lebih besar dari nol', 400, 'INVALID_AMOUNT');
+    }
+    const date = assertDate(occurredOn, 'occurredOn');
+
+    const account = this.db.prepare(`
+      SELECT id, fund_restriction FROM finance_accounts
+      WHERE id = ? AND organization_id = ? AND is_active = 1
+    `).bind(accountId, organizationId).first();
+    if (!account) {
+      throw new FinanceError('Akun kas tidak ditemukan pada organisasi ini', 404, 'ACCOUNT_NOT_FOUND');
+    }
+
+    if (account.fund_restriction === 'RESTRICTED') {
+      if (!restrictionPurpose || restrictionPurpose.trim().length === 0) {
+        throw new FinanceError('Akun dana terikat butuh tujuan penggunaan', 400, 'RESTRICTION_PURPOSE_REQUIRED');
+      }
+    }
+
+    // Idempotensi: client_key yang sama tidak membuat duplikat.
+    if (clientKey) {
+      const existing = this.db.prepare(
+        'SELECT id FROM finance_transactions WHERE organization_id = ? AND client_key = ? LIMIT 1'
+      ).bind(organizationId, clientKey).first();
+      if (existing) {
+        throw new FinanceError('Transaksi dengan kunci klien itu sudah ada', 409, 'DUPLICATE_CLIENT_KEY');
+      }
+    }
+
+    this.assertNotLocked({ organizationId, accountId, occurredOn: date });
+
+    const settings = this.getSettings({ organizationId });
+    const thresholdHit = amount >= settings.strictThreshold;
+    const needsApproval = settings.approvalMode === 'STRICT' || thresholdHit;
+
+    const status = needsApproval ? 'PENDING' : 'APPROVED';
+    const approverId = null;
+    const approvedAt = null;
+
+    const id = generateId('ftx');
+    const createdAt = new Date(now).toISOString();
+
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare(`
+        INSERT INTO finance_transactions (
+          id, organization_id, unit_id, account_id, category_id, direction, amount,
+          occurred_on, description, counterparty, restriction_purpose, status,
+          approval_mode, created_by_user_id, approved_by_user_id, approved_at,
+          client_key, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        id, organizationId, unitId, accountId, categoryId, direction, amount,
+        date, description, counterparty, restrictionPurpose || null,
+        status, settings.approvalMode, actorUserId, approverId, approvedAt,
+        clientKey || null, createdAt, createdAt
+      ).run();
+
+      this.db.prepare(`
+        INSERT INTO finance_audit_events
+          (id, organization_id, entity_table, entity_id, action, actor_user_id, before_json, after_json, reason)
+        VALUES (?, ?, 'finance_transactions', ?, 'CREATE', ?, ?, ?, ?)
+      `).bind(
+        generateId('fae'), organizationId, id, actorUserId,
+        JSON.stringify({ direction, amount, occurredOn: date }),
+        JSON.stringify({ status, approvalMode: settings.approvalMode }),
+        description
+      ).run();
+
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+
+    return {
+      id,
+      organizationId,
+      accountId,
+      direction,
+      amount: Number(amount),
+      occurredOn: date,
+      status,
+      approvalMode: settings.approvalMode,
+      affectsBalance: status === 'APPROVED',
+      createdBy: actorUserId,
+      approvedBy: approverId,
+      clientKey: clientKey || null
+    };
+  }
+
+  /* ------------------------------------------------------------- setujui */
+
+  /**
+   * Setujui transaksi PENDING (hanya bukan pembuatnya).
+   *
+   * Pemisahan tugas: orang yang mencatat tidak boleh menyetujui transaksinya
+   * sendiri (`CHECK approved_by_user_id <> created_by_user_id` di tabel).
+   */
+  async approveTransaction({ organizationId, transactionId, actorUserId, now = Date.now() }) {
+    if (!organizationId || !actorUserId) {
+      throw new FinanceError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+
+    const tx = this.db.prepare(`
+      SELECT * FROM finance_transactions WHERE id = ? AND organization_id = ?
+    `).bind(transactionId, organizationId).first();
+    if (!tx) {
+      throw new FinanceError('Transaksi tidak ditemukan', 404, 'TRANSACTION_NOT_FOUND');
+    }
+    if (tx.status !== 'PENDING') {
+      throw new FinanceError('Hanya transaksi PENDING yang bisa disetujui', 409, 'TRANSACTION_NOT_PENDING');
+    }
+    if (tx.created_by_user_id === actorUserId) {
+      throw new FinanceError('Pembuat transaksi tidak boleh menyetujui transaksinya sendiri', 403, 'SELF_APPROVAL_FORBIDDEN');
+    }
+
+    // Periode CLOSED membekukan angka. Saat tutup buku hanya baris APPROVED yang
+    // dikunci, jadi transaksi PENDING bertanggal di periode tertutup masih
+    // "menunggu" di luar hitungan — dan menyetujuinya belakangan akan mengubah
+    // saldo yang sudah dilaporkan ke donatur. Karena itu pemeriksaan yang sama
+    // dengan `recordTransaction` diulang DI SINI, bukan hanya saat pencatatan.
+    this.assertNotLocked({
+      organizationId,
+      accountId: tx.account_id,
+      occurredOn: tx.occurred_on
+    });
+
+    const approvedAt = new Date(now).toISOString();
+
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare(`
+        UPDATE finance_transactions
+        SET status = 'APPROVED', approved_by_user_id = ?, approved_at = ?, updated_at = ?
+        WHERE id = ? AND status = 'PENDING'
+      `).bind(actorUserId, approvedAt, approvedAt, transactionId).run();
+
+      this.db.prepare(`
+        INSERT INTO finance_audit_events
+          (id, organization_id, entity_table, entity_id, action, actor_user_id, before_json, after_json, reason)
+        VALUES (?, ?, 'finance_transactions', ?, 'APPROVE', ?, ?, ?, ?)
+      `).bind(
+        generateId('fae'), organizationId, transactionId, actorUserId,
+        JSON.stringify({ status: 'PENDING' }),
+        JSON.stringify({ status: 'APPROVED', approvedBy: actorUserId, approvedAt }),
+        null
+      ).run();
+
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+
+    return {
+      id: transactionId,
+      status: 'APPROVED',
+      approvedBy: actorUserId,
+      approvedAt,
+      affectsBalance: true
+    };
+  }
+
+  /* ------------------------------------------------------------- tolak */
+
+  /**
+   * Tolak transaksi PENDING + alasan.
+   *
+   * Alasan wajib minimal 3 karakter dan disimpan di audit (status REJECTED).
+   * Baris asli tidak dihapus — ia tetap ada sebagai catatan permintaan yang
+   * ditolak.
+   */
+  async rejectTransaction({ organizationId, transactionId, actorUserId, reason, now = Date.now() }) {
+    if (!organizationId || !actorUserId) {
+      throw new FinanceError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+    const trimmed = typeof reason === 'string' ? reason.trim() : '';
+    if (trimmed.length < MIN_REASON) {
+      throw new FinanceError('Alasan penolakan wajib diisi (minimal 3 karakter)', 400, 'REASON_REQUIRED');
+    }
+
+    const tx = this.db.prepare(`
+      SELECT * FROM finance_transactions WHERE id = ? AND organization_id = ?
+    `).bind(transactionId, organizationId).first();
+    if (!tx) {
+      throw new FinanceError('Transaksi tidak ditemukan', 404, 'TRANSACTION_NOT_FOUND');
+    }
+    if (tx.status !== 'PENDING') {
+      throw new FinanceError('Hanya transaksi PENDING yang bisa ditolak', 409, 'TRANSACTION_NOT_PENDING');
+    }
+
+    const rejectedAt = new Date(now).toISOString();
+
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare(`
+        UPDATE finance_transactions
+        SET status = 'REJECTED', updated_at = ?
+        WHERE id = ? AND status = 'PENDING'
+      `).bind(rejectedAt, transactionId).run();
+
+      this.db.prepare(`
+        INSERT INTO finance_audit_events
+          (id, organization_id, entity_table, entity_id, action, actor_user_id, before_json, after_json, reason)
+        VALUES (?, ?, 'finance_transactions', ?, 'REJECT', ?, ?, ?, ?)
+      `).bind(
+        generateId('fae'), organizationId, transactionId, actorUserId,
+        JSON.stringify({ status: 'PENDING' }),
+        JSON.stringify({ status: 'REJECTED', rejectedBy: actorUserId, rejectedAt }),
+        trimmed
+      ).run();
+
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+
+    return {
+      id: transactionId,
+      status: 'REJECTED',
+      rejectedBy: actorUserId,
+      rejectedAt,
+      reason: trimmed
+    };
+  }
+
+  /* ------------------------------------------------------------- batalkan */
+
+  /**
+   * Batalkan transaksi APPROVED + alasan.
+   *
+   * `VOID` tidak menghapus baris dan tidak mengubah saldo: efek aslinya tetap
+   * tercatat di ledger. Jejak audit ditulis (`action = 'VOID'`). Transaksi
+   * yang sudah `VOID` tidak bisa di-void lagi.
+   */
+  async voidTransaction({ organizationId, transactionId, actorUserId, reason, now = Date.now() }) {
+    if (!organizationId || !actorUserId) {
+      throw new FinanceError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+    const trimmed = typeof reason === 'string' ? reason.trim() : '';
+    if (trimmed.length < MIN_REASON) {
+      throw new FinanceError('Alasan pembatalan wajib diisi (minimal 3 karakter)', 400, 'REASON_REQUIRED');
+    }
+
+    const tx = this.db.prepare(`
+      SELECT * FROM finance_transactions WHERE id = ? AND organization_id = ?
+    `).bind(transactionId, organizationId).first();
+    if (!tx) {
+      throw new FinanceError('Transaksi tidak ditemukan', 404, 'TRANSACTION_NOT_FOUND');
+    }
+    if (tx.status !== 'APPROVED') {
+      throw new FinanceError('Hanya transaksi APPROVED yang bisa dibatalkan', 409, 'TRANSACTION_NOT_APPROVED');
+    }
+
+    // VOID mengeluarkan baris dari saldo (hanya APPROVED yang dihitung), jadi ia
+    // mengubah angka periode. Untuk transaksi di periode CLOSED satu-satunya
+    // jalan yang sah adalah `createReversal` di periode yang masih terbuka.
+    this.assertNotLocked({
+      organizationId,
+      accountId: tx.account_id,
+      occurredOn: tx.occurred_on
+    });
+
+    const voidedAt = new Date(now).toISOString();
+
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare(`
+        UPDATE finance_transactions
+        SET status = 'VOID', voided_by_user_id = ?, voided_at = ?, void_reason = ?, updated_at = ?
+        WHERE id = ? AND status = 'APPROVED'
+      `).bind(actorUserId, voidedAt, trimmed, voidedAt, transactionId).run();
+
+      this.db.prepare(`
+        INSERT INTO finance_audit_events
+          (id, organization_id, entity_table, entity_id, action, actor_user_id, before_json, after_json, reason)
+        VALUES (?, ?, 'finance_transactions', ?, 'VOID', ?, ?, ?, ?)
+      `).bind(
+        generateId('fae'), organizationId, transactionId, actorUserId,
+        JSON.stringify({ status: 'APPROVED' }),
+        JSON.stringify({ status: 'VOID', voidedBy: actorUserId, voidedAt }),
+        trimmed
+      ).run();
+
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+
+    return {
+      id: transactionId,
+      status: 'VOID',
+      voidedBy: actorUserId,
+      voidedAt,
+      reason: trimmed,
+      affectsBalance: false
     };
   }
 }

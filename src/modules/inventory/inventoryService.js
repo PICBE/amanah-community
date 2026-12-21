@@ -76,12 +76,22 @@ export class InventoryService {
    * Tanda kuantitas ditentukan oleh TIPE, bukan oleh nilai di kolom: nilai
    * negatif yang tersimpan karena salah input tidak boleh diam-diam
    * membalik arah gerakan.
+   *
+   * Pengecualiannya ADJUSTMENT (hasil stok opname): di situlah tanda memang
+   * bermakna, karena satu tipe menampung dua arah — kelebihan hitung (fisik
+   * lebih banyak dari catatan, positif) dan kekurangan (negatif). Kalau
+   * ADJUSTMENT dihitung ABS seperti tipe lain, opname yang menemukan barang
+   * HILANG justru menambah stok, dan aturan "stok setelah opname = fisik"
+   * tidak lagi berlaku.
    */
   currentStock({ organizationId, itemId }) {
     const row = this.db.prepare(`
       SELECT
-        COALESCE(SUM(CASE WHEN movement_type IN ('TRANSFER_OUT','DISTRIBUTION','ADJUST_DAMAGED','ADJUST_LOST')
-                          THEN -ABS(quantity) ELSE ABS(quantity) END), 0) AS qty
+        COALESCE(SUM(CASE
+          WHEN movement_type = 'ADJUSTMENT' THEN quantity
+          WHEN movement_type IN ('TRANSFER_OUT','DISTRIBUTION','ADJUST_DAMAGED','ADJUST_LOST')
+            THEN -ABS(quantity)
+          ELSE ABS(quantity) END), 0) AS qty
       FROM inventory_movements
       WHERE organization_id = ? AND item_id = ? AND status = 'APPROVED'
     `).bind(organizationId, itemId).first();

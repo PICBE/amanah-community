@@ -10,7 +10,11 @@ supaya rute yang nanti ditulis tidak mengarang aturan sendiri.
 
 | Tindakan | Siapa yang boleh | Di mana diperiksa |
 | --- | --- | --- |
-| Catat/ubah transaksi, setujui | peran unit (lewat izin modul) | *belum ada rute* |
+| `recordTransaction` — catat transaksi | `finance:record` | *belum ada rute* (§7a) |
+| `approveTransaction` / `rejectTransaction` | `finance:approve` | *belum ada rute* (§7a) |
+| `voidTransaction` — batalkan transaksi | `finance:approve` | *belum ada rute* (§7a) |
+| `list` / `getSettings` — baca | `finance:view` | *belum ada rute* (§7a) |
+| PUT pengaturan keuangan | `finance:settings` | *belum ada rute* (§7a) |
 | `closePeriod` — tutup buku | peran unit yang berwenang menutup | *belum ada rute* |
 | `reopenPeriod` — buka kembali periode CLOSED | **hanya `ORG_OWNER`** | `financeService.reopenPeriod`, baris ±397 |
 | `createReversal` | peran unit yang berwenang mengoreksi | *belum ada rute* |
@@ -105,6 +109,29 @@ Karena itu nilai balik `createReversal` menyertakan `status` dan
 `affectsBalance` (true hanya bila `APPROVED`). Pemanggil tidak boleh menganggap
 pembalik selalu menggeser saldo.
 
+### 4.2 Pemeriksaan periode diulang saat status berubah
+
+Tutup buku hanya mengunci baris **APPROVED** (`locked_period_id`), karena
+DRAFT/PENDING belum menjadi bagian dari saldo yang dibekukan. Konsekuensinya
+ada dua pintu belakang kalau pemeriksaan hanya dilakukan saat pencatatan:
+
+- transaksi **PENDING** bertanggal di periode CLOSED disetujui belakangan →
+  ia masuk hitungan dan saldo beku tidak lagi cocok dengan ledger;
+- transaksi **APPROVED** di periode CLOSED di-**VOID** → ia keluar dari
+  hitungan, efeknya sama.
+
+Karena itu `approveTransaction` **dan** `voidTransaction` memanggil
+`assertNotLocked` dengan `account_id` + `occurred_on` baris asal dan menolak
+dengan `409 PERIOD_LOCKED`. Koreksi tetap hanya lewat `createReversal` di
+periode yang masih terbuka. `rejectTransaction` **tidak** dikunci: PENDING tidak
+pernah dihitung, jadi menolaknya tidak menggeser angka apa pun.
+
+Perhatikan urutan: pemeriksaan periode dilakukan **setelah** pemeriksaan
+kepemilikan (404) dan status (409 `TRANSACTION_NOT_APPROVED` /
+`TRANSACTION_NOT_PENDING`) tetapi **sebelum** `BEGIN`. Tidak boleh dipindah ke
+dalam transaksi database, karena galatnya harus keluar sebagai `FinanceError`
+yang bisa diterjemahkan rute, bukan galat SQLite.
+
 ## 5. Stok opname
 
 - `addLine` **tidak menerima `recordedQty` dari klien**. Angka catatan diambil
@@ -142,5 +169,43 @@ pembalik selalu menggeser saldo.
 - pembalik `SIMPLE` langsung `APPROVED` dengan `approved_by_user_id` NULL — uji
   ini gagal dengan galat SQLite sebelum §4.1 diterapkan;
 - `createReversal` pada tanggal di periode tertutup menyisakan **nol** baris
-  setengah jadi.
+  setengah jadi;
+- `approveTransaction` menolak `PENDING` di periode CLOSED dengan 409
+  `PERIOD_LOCKED`, status baris tetap `PENDING`, dan `totalsInRange` tidak
+  berubah (§4.2);
+- `voidTransaction` menolak `APPROVED` di periode CLOSED, dan saldo beku
+  (`closing_balance` periode) tetap sama dengan hitungan ulang dari ledger;
+- `rejectTransaction` tetap boleh di periode CLOSED (saldo tidak tersentuh);
+- di periode yang masih terbuka, setujui → batalkan tetap berjalan, supaya
+  penguncian tidak berubah menjadi "tidak ada yang bisa disetujui".
 
+
+## 7a. GAP: lapisan layanan TIDAK memeriksa izin — itu tugas rute
+
+`FinanceService` tidak pernah memanggil pemeriksa izin apa pun. `recordTransaction`
+dan `approveTransaction` hanya menolak bila `organizationId` atau `actorUserId`
+kosong (401 `NO_ACTOR`); `amount`, status, periode, dan pemisahan tugas
+(pembuat ≠ penyetuju) diperiksa, tetapi **hak akses tidak**. Ini disengaja:
+lapisan layanan tidak tahu tentang sesi HTTP, unit, atau matriks peran, dan
+menanamkan pemeriksaan izin di sana akan membuat setiap pemanggil (skrip, cron,
+impor massal, uji) harus memalsukan sesi. Konsekuensinya tegas: **selama belum
+ada rute, siapa pun yang bisa memanggil layanan ini bisa mencatat dan menyetujui
+transaksi.** Karena itu rute `/api/finance/*` yang ditulis nanti **wajib**
+memeriksa izin sebelum memanggil layanan, dengan pemetaan berikut:
+
+- `finance:record` untuk `recordTransaction`;
+- `finance:approve` untuk `approveTransaction` dan `rejectTransaction`
+  (dan `voidTransaction`, karena membatalkan ikut mengubah angka);
+- `finance:view` untuk daftar transaksi dan `getSettings`;
+- `finance:settings` untuk `PUT` pengaturan keuangan.
+
+Tanpa pemeriksaan itu di rute, otorisasi modul ini **tidak ada sama sekali** —
+pemisahan tugas hanya mencegah penyetujuan sendiri, bukan penyetujuan oleh orang
+yang tidak berwenang. Satu pengecualian tetap berlaku seperti §2: `reopenPeriod`
+memutuskan sendiri lewat peran `ORG_OWNER`, jadi rutenya tidak menambahkan syarat
+izin. Kesiapan matriksnya: `finance:view`, `finance:record`, dan `finance:approve`
+disemai di `migrations/0001_sprint1_foundation.sql`; `finance:settings`,
+`finance:transfer`, `finance:restricted`, `finance:close` disemai di
+`migrations/0019_finance_foundation.sql`. Pemetaan `finance:approve` ke peran
+masih **keputusan terbuka pemilik** (lihat `docs/handoff-keuangan-inventaris.md`),
+jangan diubah tanpa persetujuannya.

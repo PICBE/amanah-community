@@ -46,18 +46,18 @@ Bila tidak memenuhi angka di atas, masih dapat melamar bila memelihara atau berk
 
 ## 4. Status Amanah Community terhadap persyaratan
 
-Dinilai jujur per 2026-12-18. Jangan mengarang angka.
+Dinilai jujur per 2026-12-20. Jangan mengarang angka.
 
 | Syarat | Status | Bukti |
 |---|---|---|
 | Jalur Maintainer 2.1 (angka dependen/unduhan/PR/kontributor) | **Tidak terpenuhi** | Repositori baru, 0 dependen, 0 unduhan paket (aplikasi, bukan pustaka), kontributor eksternal 0 |
 | Jalur Dampak Ekosistem 2.2 | **Dapat diajukan** — ini jalur yang realistis | Proyek menyasar kebutuhan operasional masjid, mushola, TPQ, madrasah, dan pesantren; bukan dependensi teknis bagi pengembang lain |
 | Akun GitHub ≥ 2 tahun | Perlu dipastikan pemilik | Akun `PICBE` — periksa tanggal pembuatan sendiri di pengaturan GitHub |
-| Aktivitas open source publik 90 hari terakhir | **Belum**, sampai repositori dipublikasikan | Repositori masih privat; setelah publik, commit dan rilis terhitung |
-| Proyek berlisensi OSI | **Terpenuhi** | `LICENSE` berisi MIT; `package.json` menyatakan `"license": "MIT"` |
+| Aktivitas open source publik 90 hari terakhir | **Terpenuhi** | Repositori sudah publik sejak 2026-12-18; commit `26eeb29` dan riwayat sebelumnya terlihat publik |
+| Proyek berlisensi OSI | **Terpenuhi** | `LICENSE` berisi MIT; `package.json` menyatakan `"license": "MIT"`; GitHub mendeteksi SPDX `MIT` |
 | Orang perseorangan, 18+, bukan pihak Anthropic | Perlu konfirmasi pemilik | — |
 
-**Kesimpulan:** satu hal masih menghalangi: repositori harus **dipublikasikan**. Lisensi sudah terpasang (MIT), jadi syarat 2.3 butir 6 terpenuhi. Selebihnya adalah penulisan penjelasan jalur 2.2 yang kuat, plus memastikan akun GitHub berusia minimal dua tahun dan memiliki aktivitas kontribusi publik dalam 90 hari terakhir — yang baru terhitung setelah repositori publik.
+**Kesimpulan:** repositori sudah publik dan berlisensi MIT terdeteksi GitHub, jadi syarat 2.3 butir 5 dan 6 terpenuhi. Jalur 2.1 tidak mungkin dipenuhi dalam waktu dekat. Yang diajukan adalah **jalur 2.2 (Dampak Ekosistem)** dengan penjelasan bagian 5. Yang masih harus pemilik pastikan sendiri: usia akun GitHub ≥ 2 tahun dan usia ≥ 18 tahun.
 
 Catatan kepatuhan: syarat 2.3 butir 6 menyebut "proyek berlisensi disetujui OSI". MIT adalah lisensi yang disetujui OSI, jadi sebutan "MIT-licensed" atau "open source" sekarang sah — tetapi **hanya** untuk repositori ini, bukan untuk proyek lama `PICBE/mushola` yang lisensinya tidak diketahui.
 
@@ -71,7 +71,7 @@ Teks berikut adalah kerangka untuk pemilik kembangkan dengan kata-kata sendiri. 
 >
 > Signifikansi ekosistemnya bukan pada ketergantungan teknis bagi pengembang lain, melainkan pada jenis pengguna yang dilayani: lembaga kecil dengan pengurus bergiliran, perangkat sederhana, dan koneksi tidak stabil. Kode dirancang untuk berjalan di Cloudflare Workers dengan basis data D1 — biaya operasional mendekati nol dan tanpa server yang harus dirawat, sehingga lembaga dengan anggaran terbatas dapat menjalankannya sendiri. PWA dipilih agar dapat dipasang tanpa toko aplikasi.
 >
-> Proyek berada pada tahap awal: fondasi Sprint 1–5, 103 tes otomatis lulus, belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi. Fitur keuangan/kas, inventaris, dan wakaf masih rencana, bukan fitur yang sudah ada. Domain resmi telah ditetapkan di https://amanah-community.com/ dan aplikasi direncanakan pada https://app.amanah-community.com/.
+> Proyek berada pada tahap awal: fondasi Sprint 1–5, 290 tes otomatis lulus, belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi. Fitur keuangan/kas, inventaris, dan wakaf masih rencana, bukan fitur yang sudah ada. Domain resmi telah ditetapkan di https://amanah-community.com/ dan aplikasi direncanakan pada https://app.amanah-community.com/.
 >
 > Lisensi yang dipilih adalah MIT (lihat `LICENSE`).
 
@@ -115,7 +115,11 @@ Konsekuensi yang perlu disadari pemilik, karena ini pilihan yang mengikat:
 
 Yang belum dilakukan: mengubah deskripsi repositori di GitHub dan mempublikasikan repositori. Keduanya tindakan yang mengubah keadaan publik, jadi menunggu perintah pemilik.
 
-## 8. Yang tidak dilakukan dalam tugas ini
+## 8. Draf jawaban formulir
+
+Draf jawaban per bidang formulir ada di [`docs/pendaftaran/claude-for-oss.md`](../pendaftaran/claude-for-oss.md). Berkas itu memuat data faktual yang boleh disalin, draf «What are you building?», kerangka «How are you backed?» yang **wajib** diisi pemilik sendiri, dan daftar periksa sebelum menekan «Apply».
+
+## 9. Yang tidak dilakukan dalam tugas ini
 
 - Tidak mengirim formulir.
 - Tidak menerima ketentuan apa pun atas nama pemilik.
