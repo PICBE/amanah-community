@@ -139,17 +139,24 @@ Batas SQLite lain: `CHECK (... IN (...))` tidak bisa ditambahkan lewat
 
 ## 5. Yang sengaja BELUM dikerjakan
 
-1. **Rute HTTP.** `workers/index.js` **nol** kemunculan `finance`/`inventory`.
-   Belum ada `/api/finance/*` dan `/api/inventory/*`.
+1. **Rute HTTP.** `/api/finance/*` **sudah ada** di `workers/index.js`
+   (belum di-commit, lihat catatan di akhir dokumen) dan dijaga
+   `financeGuard()`: izin unit pada `context.unitId`, lalu izin organisasi
+   hanya untuk `finance:close`, `finance:settings`, `finance:period:view`.
+   `/api/inventory/*` **belum ada**: nol kemunculan `inventory` di
+   `workers/index.js`.
 2. **UI.** `public/` belum punya satu layar pun untuk buku kas, tutup buku,
    atau stok opname; belum ada kunci i18n baru.
-3. **Rute HTTP modul ini sudah diuji, layanannya belum sepenuhnya.**
-   `tests/unit/finance-service.test.js` dan `tests/unit/inventory-service.test.js`
-   ada dan hijau; yang belum: rute `/api/finance/*` dan `/api/inventory/*`
-   (belum ditulis) dan uji integrasinya, plus `closePeriod` yang gagal di
-   tengah transaksi.
-4. **Izin di tingkat rute.** Izin sudah disemai di database, tapi belum ada
-   pemetaan rute → izin seperti modul lain.
+3. **Layanan keuangan sudah diuji; rute inventaris belum ada.**
+   `tests/unit/finance-service.test.js` (43 uji),
+   `tests/unit/inventory-service.test.js` (19 uji) dan
+   `tests/integration/rute-keuangan.test.js` (9 uji) hijau. Yang tetap belum:
+   rute `/api/inventory/*` beserta uji integrasinya.
+4. **Izin di tingkat rute.** Sudah dipetakan untuk `/api/finance/*` (izin unit
+   dulu, `finance:close`/`finance:settings`/`finance:period:view` juga lewat
+   izin organisasi; `POST periods/:id/reopen` sengaja tanpa syarat izin karena
+   `reopenPeriod` memutuskan lewat peran `ORG_OWNER`). Pemetaan untuk
+   `/api/inventory/*` belum ada karena rutenya belum ditulis.
 5. **`print_templates` belum dipakai** di mana pun. `logo_file_id` menunjuk
    penyimpanan berkas yang **belum ada**; kolomnya disiapkan, fiturnya tidak.
 6. **Modul pendidikan hanya skema.** Tidak ada service, rute, atau UI.
@@ -161,7 +168,9 @@ Batas SQLite lain: `CHECK (... IN (...))` tidak bisa ditambahkan lewat
 1. Rapikan riwayat dulu: commit perubahan modul ini di `feat/finance-module`
    **tanpa** berkas Exa, lalu `git rebase main` supaya rama ini memuat CI dan
    landing terbaru. Periksa `git status` sebelum pindah rama — pohon kerja
-   biasanya berisi WIP Exa yang akan terbawa.
+   biasanya berisi WIP Exa yang akan terbawa. **Status 2026-12-26:** rute
+   `/api/finance/*`, `migrations/0034_finance_org_owner_permissions.sql`, dan
+   uji-ujinya masih **belum di-commit**; `npm test` hijau (361/361).
 2. Tulis uji lebih dulu untuk aturan yang paling mahal bila salah:
    tutup buku atomik (gagal di tengah → ROLLBACK), transaksi di periode CLOSED
    ditolak, `createReversal` menulis baris baru di periode OPEN, opname COMPLETED
@@ -210,6 +219,9 @@ Batas SQLite lain: `CHECK (... IN (...))` tidak bisa ditambahkan lewat
   (2026-12-25) memberi **325**. Kalau suite berubah, angka di README/CHANGELOG
   itu ikut diperbarui.
   **Angka 319 hanya berlaku saat WIP Exa ikut ter-commit di working tree; baseline murni = 290.**
+  **2026-12-26: total suite di `feat/finance-module` = 361/361** (rute
+  `/api/finance/*` + 9 uji integrasi + 4 uji reject/void baru), dengan
+  `tests/unit/finance-service.test.js` = 43 uji.
 - **`jalankan-semua.mjs` (E2E) lebih lama dari batas 3 menit per perintah.**
   Jalankan per berkas; masing-masing lulus sendiri-sendiri.
 - **Backup tidak boleh membawa data anak.** Menambah tabel pendidikan ke

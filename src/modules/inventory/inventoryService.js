@@ -27,6 +27,21 @@ const MAX_ROWS = 500;
 /** Tipe movement yang mengurangi stok (kuantitas negatif). */
 const OUTBOUND_TYPES = new Set(['TRANSFER_OUT', 'DISTRIBUTION', 'ADJUST_DAMAGED', 'ADJUST_LOST']);
 
+/**
+ * Ekspresi SQL "jumlah stok" — dipakai `currentStock()` dan `listItems()`.
+ *
+ * Ditulis SEKALI di sini dengan sengaja: kalau aturan tandanya disalin ke dua
+ * tempat, cepat atau lambat salah satunya tertinggal saat ada tipe movement
+ * baru, dan daftar barang akan menunjukkan angka yang berbeda dari kartu stok.
+ * Query yang memakai ekspresi ini wajib memberi alias `m` pada
+ * `inventory_movements` dan menyaring `m.status = 'APPROVED'`.
+ */
+const STOCK_SUM_SQL = `COALESCE(SUM(CASE
+          WHEN m.movement_type = 'ADJUSTMENT' THEN m.quantity
+          WHEN m.movement_type IN ('TRANSFER_OUT','DISTRIBUTION','ADJUST_DAMAGED','ADJUST_LOST')
+            THEN -ABS(m.quantity)
+          ELSE ABS(m.quantity) END), 0)`;
+
 export class InventoryError extends Error {
   constructor(message, status = 400, code = 'INVENTORY_ERROR') {
     super(message);
@@ -86,16 +101,267 @@ export class InventoryService {
    */
   currentStock({ organizationId, itemId }) {
     const row = this.db.prepare(`
-      SELECT
-        COALESCE(SUM(CASE
-          WHEN movement_type = 'ADJUSTMENT' THEN quantity
-          WHEN movement_type IN ('TRANSFER_OUT','DISTRIBUTION','ADJUST_DAMAGED','ADJUST_LOST')
-            THEN -ABS(quantity)
-          ELSE ABS(quantity) END), 0) AS qty
-      FROM inventory_movements
-      WHERE organization_id = ? AND item_id = ? AND status = 'APPROVED'
+      SELECT ${STOCK_SUM_SQL} AS qty
+      FROM inventory_movements m
+      WHERE m.organization_id = ? AND m.item_id = ? AND m.status = 'APPROVED'
     `).bind(organizationId, itemId).first();
     return Number((row && row.qty) || 0);
+  }
+
+  /* ------------------------------------------------------ data induk barang */
+
+  /**
+   * Daftar barang beserta stok tercatat.
+   *
+   * Stok dihitung lewat subquery, BUKAN dengan `GROUP BY` pada join: kalau
+   * movement di-join langsung, setiap barang akan muncul sekali per movement
+   * dan `LIMIT` memotong daftar di tengah barang yang sama.
+   *
+   * `lowStockOnly` menyaring barang yang stoknya sudah menyentuh atau melewati
+   * `min_stock`. Barang dengan `min_stock = 0` tidak pernah dianggap menipis —
+   * nol berarti "tidak dipantau", bukan "harus nol".
+   */
+  listItems({
+    organizationId,
+    unitId = null,
+    kind = null,
+    includeInactive = false,
+    lowStockOnly = false,
+    search = null,
+    limit = MAX_ROWS
+  }) {
+    const rows = this.db.prepare(`
+      SELECT i.*, u.name AS unit_name,
+        (SELECT ${STOCK_SUM_SQL}
+           FROM inventory_movements m
+          WHERE m.organization_id = i.organization_id
+            AND m.item_id = i.id
+            AND m.status = 'APPROVED') AS stock_qty
+      FROM inventory_items i
+      LEFT JOIN organization_units u ON u.id = i.unit_id
+      WHERE i.organization_id = ?
+        AND (? IS NULL OR i.unit_id = ?)
+        AND (? IS NULL OR i.kind = ?)
+        AND (? = 1 OR i.is_active = 1)
+        AND (? IS NULL OR i.name LIKE ? OR i.sku LIKE ?)
+      ORDER BY i.name ASC
+      LIMIT ?
+    `).bind(
+      organizationId,
+      unitId, unitId,
+      kind, kind,
+      includeInactive ? 1 : 0,
+      search, search ? `%${search}%` : null, search ? `%${search}%` : null,
+      Math.min(Math.max(Number(limit) || MAX_ROWS, 1), MAX_ROWS)
+    ).all().results || [];
+
+    const items = rows.map((r) => {
+      const stockQty = Number(r.stock_qty || 0);
+      const minStock = Number(r.min_stock || 0);
+      return {
+        id: r.id,
+        organizationId: r.organization_id,
+        unitId: r.unit_id,
+        unitName: r.unit_name || null,
+        sku: r.sku,
+        name: r.name,
+        category: r.category,
+        kind: r.kind,
+        isRestricted: Number(r.is_restricted) === 1,
+        uom: r.uom,
+        minStock,
+        isActive: Number(r.is_active) === 1,
+        stockQty,
+        // `min_stock = 0` berarti tidak dipantau, jadi bukan "menipis".
+        isLowStock: minStock > 0 && stockQty <= minStock
+      };
+    });
+
+    return lowStockOnly ? items.filter((i) => i.isLowStock) : items;
+  }
+
+  getItem({ organizationId, itemId }) {
+    const items = this.listItems({ organizationId });
+    const found = items.find((i) => i.id === itemId);
+    if (!found) {
+      throw new InventoryError('Barang tidak ditemukan', 404, 'ITEM_NOT_FOUND');
+    }
+    return found;
+  }
+
+  /**
+   * Tambah barang ke data induk.
+   *
+   * `sku` boleh kosong (banyak barang wakaf tidak punya nomor), tetapi bila
+   * diisi ia unik per organisasi — UNIQUE di skema yang menegakkannya, dan di
+   * sini diterjemahkan menjadi pesan yang bisa dibaca petugas.
+   *
+   * `unitId` sengaja TIDAK diambil dari klien melainkan dari konteks rute:
+   * kalau klien boleh memilih unit, barang bisa "dipindahkan" ke unit yang
+   * bukan haknya hanya lewat body.
+   */
+  async createItem({
+    organizationId,
+    unitId = null,
+    sku = null,
+    name,
+    category = null,
+    kind = 'WAKAF',
+    isRestricted = true,
+    uom = 'pcs',
+    minStock = 0,
+    actorUserId
+  }) {
+    if (!organizationId || !actorUserId) {
+      throw new InventoryError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    if (trimmedName.length < 2) {
+      throw new InventoryError('Nama barang wajib diisi (minimal 2 huruf)', 400, 'INVALID_NAME');
+    }
+    if (!['WAKAF', 'ASET', 'HABIS_PAKAI'].includes(kind)) {
+      throw new InventoryError('Jenis barang harus WAKAF, ASET, atau HABIS_PAKAI', 400, 'INVALID_KIND');
+    }
+
+    const trimmedSku = typeof sku === 'string' && sku.trim() ? sku.trim() : null;
+    if (trimmedSku) {
+      const bentrok = this.db.prepare(
+        'SELECT id, name FROM inventory_items WHERE organization_id = ? AND sku = ?'
+      ).bind(organizationId, trimmedSku).first();
+      if (bentrok) {
+        throw new InventoryError(
+          `Kode barang "${trimmedSku}" sudah dipakai oleh "${bentrok.name}"`,
+          409,
+          'SKU_DUPLICATE'
+        );
+      }
+    }
+
+    if (unitId) {
+      const unit = this.db
+        .prepare('SELECT id FROM organization_units WHERE id = ? AND organization_id = ?')
+        .bind(unitId, organizationId).first();
+      if (!unit) {
+        throw new InventoryError('Unit tidak ditemukan pada organisasi ini', 404, 'UNIT_NOT_FOUND');
+      }
+    }
+
+    const min = assertInteger(minStock ?? 0, 'minStock', { min: 0, allowNegative: false });
+
+    const id = generateId('itm');
+    this.db.prepare(`
+      INSERT INTO inventory_items (
+        id, organization_id, unit_id, sku, name, category, kind,
+        is_restricted, uom, min_stock
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      id, organizationId, unitId, trimmedSku, trimmedName, category,
+      kind, isRestricted ? 1 : 0, (uom || 'pcs').trim() || 'pcs', min
+    ).run();
+
+    return this.getItem({ organizationId, itemId: id });
+  }
+
+  /**
+   * Ubah data induk barang. Tidak bisa menyentuh stok: stok hanya berubah lewat
+   * movement, supaya setiap perubahan angka punya jejak dan alasan.
+   *
+   * Barang TIDAK PERNAH dihapus — `isActive = false` adalah cara "menghapus"
+   * yang dipakai di sini, karena movement lama masih menunjuk ke barisnya.
+   */
+  async updateItem({
+    organizationId,
+    itemId,
+    sku,
+    name,
+    category,
+    kind,
+    isRestricted,
+    uom,
+    minStock,
+    isActive,
+    actorUserId
+  }) {
+    if (!organizationId || !actorUserId) {
+      throw new InventoryError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+    const current = this.db.prepare(
+      'SELECT * FROM inventory_items WHERE id = ? AND organization_id = ?'
+    ).bind(itemId, organizationId).first();
+    if (!current) {
+      throw new InventoryError('Barang tidak ditemukan', 404, 'ITEM_NOT_FOUND');
+    }
+
+    const sets = [];
+    const values = [];
+
+    if (name !== undefined && name !== null) {
+      const trimmed = String(name).trim();
+      if (trimmed.length < 2) {
+        throw new InventoryError('Nama barang wajib diisi (minimal 2 huruf)', 400, 'INVALID_NAME');
+      }
+      sets.push('name = ?');
+      values.push(trimmed);
+    }
+    if (sku !== undefined) {
+      const trimmedSku = typeof sku === 'string' && sku.trim() ? sku.trim() : null;
+      if (trimmedSku) {
+        const bentrok = this.db.prepare(
+          'SELECT id FROM inventory_items WHERE organization_id = ? AND sku = ? AND id <> ?'
+        ).bind(organizationId, trimmedSku, itemId).first();
+        if (bentrok) {
+          throw new InventoryError(
+            `Kode barang "${trimmedSku}" sudah dipakai barang lain`,
+            409,
+            'SKU_DUPLICATE'
+          );
+        }
+      }
+      sets.push('sku = ?');
+      values.push(trimmedSku);
+    }
+    if (category !== undefined) {
+      sets.push('category = ?');
+      values.push(category || null);
+    }
+    if (kind !== undefined && kind !== null) {
+      if (!['WAKAF', 'ASET', 'HABIS_PAKAI'].includes(kind)) {
+        throw new InventoryError('Jenis barang harus WAKAF, ASET, atau HABIS_PAKAI', 400, 'INVALID_KIND');
+      }
+      sets.push('kind = ?');
+      values.push(kind);
+    }
+    if (isRestricted !== undefined && isRestricted !== null) {
+      sets.push('is_restricted = ?');
+      values.push(isRestricted ? 1 : 0);
+    }
+    if (uom !== undefined && uom !== null) {
+      const trimmedUom = String(uom).trim();
+      if (!trimmedUom) {
+        throw new InventoryError('Satuan tidak boleh kosong', 400, 'INVALID_UOM');
+      }
+      sets.push('uom = ?');
+      values.push(trimmedUom);
+    }
+    if (minStock !== undefined && minStock !== null) {
+      sets.push('min_stock = ?');
+      values.push(assertInteger(minStock, 'minStock', { min: 0, allowNegative: false }));
+    }
+    if (isActive !== undefined && isActive !== null) {
+      sets.push('is_active = ?');
+      values.push(isActive ? 1 : 0);
+    }
+
+    if (sets.length === 0) {
+      return this.getItem({ organizationId, itemId });
+    }
+
+    sets.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
+    this.db.prepare(
+      `UPDATE inventory_items SET ${sets.join(', ')} WHERE id = ? AND organization_id = ?`
+    ).bind(...values, itemId, organizationId).run();
+
+    return this.getItem({ organizationId, itemId });
   }
 
   /* ------------------------------------------------------------ daftar */

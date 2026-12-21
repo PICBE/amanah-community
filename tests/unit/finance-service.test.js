@@ -1151,3 +1151,127 @@ describe('(finance) voidTransaction: hanya APPROVED, alasan wajib, baris tetap a
     assert.equal(before.totalIn - svc.totalsInRange(decemberRange()).totalIn, 400000);
   });
 });
+
+describe('(finance) reject & void: status lain, isolasi tenant, kegagalan audit', () => {
+  it('transaksi yang sudah REJECTED tidak bisa ditolak dua kali; auditnya tetap satu', async () => {
+    const { db, svc, owner, treasurer } = world();
+    mkPending(db, { createdBy: treasurer });
+    await svc.rejectTransaction({
+      organizationId: ORG, transactionId: 'tx_pending', actorUserId: owner,
+      reason: 'bukti transfer tidak ada'
+    });
+
+    await assert.rejects(
+      () => svc.rejectTransaction({
+        organizationId: ORG, transactionId: 'tx_pending', actorUserId: owner,
+        reason: 'ditolak lagi'
+      }),
+      (err) => {
+        assert.equal(err.status, 409);
+        assert.equal(err.code, 'TRANSACTION_NOT_PENDING');
+        return true;
+      }
+    );
+    assert.equal(rowOf(db, 'tx_pending').status, 'REJECTED');
+    assert.equal(auditRows(db, 'tx_pending').filter((r) => r.action === 'REJECT').length, 1);
+  });
+
+  it('transaksi yang sudah VOID tidak bisa ditolak (VOID itu status final)', async () => {
+    const { db, svc, owner, treasurer } = world();
+    mkPending(db, { createdBy: treasurer });
+    await svc.approveTransaction({ organizationId: ORG, transactionId: 'tx_pending', actorUserId: owner });
+    await svc.voidTransaction({
+      organizationId: ORG, transactionId: 'tx_pending', actorUserId: owner, reason: 'dobel catat'
+    });
+
+    await assert.rejects(
+      () => svc.rejectTransaction({
+        organizationId: ORG, transactionId: 'tx_pending', actorUserId: owner,
+        reason: 'mau ditolak saja'
+      }),
+      (err) => {
+        assert.equal(err.status, 409);
+        assert.equal(err.code, 'TRANSACTION_NOT_PENDING');
+        return true;
+      }
+    );
+    assert.equal(rowOf(db, 'tx_pending').status, 'VOID');
+    assert.equal(auditRows(db, 'tx_pending').filter((r) => r.action === 'REJECT').length, 0);
+  });
+
+  it('kegagalan menulis audit membatalkan VOID: baris tetap APPROVED dan tetap dihitung', async () => {
+    const { db, svc, owner, treasurer } = world();
+    mkTransaction(db, {
+      id: 'tx_ok', organizationId: ORG, accountId: ACCOUNT,
+      amount: 400000, occurredOn: '2026-12-10', createdBy: treasurer, approvedBy: owner
+    });
+    const before = svc.totalsInRange(decemberRange());
+
+    const asli = db.prepare.bind(db);
+    db.prepare = (query, params) => {
+      if (/INSERT INTO finance_audit_events/i.test(query)) {
+        throw new Error('gagal disk saat menulis audit');
+      }
+      return asli(query, params);
+    };
+
+    let error = null;
+    try {
+      await svc.voidTransaction({
+        organizationId: ORG, transactionId: 'tx_ok', actorUserId: owner, reason: 'salah input'
+      });
+    } catch (e) {
+      error = e;
+    } finally {
+      db.prepare = asli;
+    }
+
+    assert.ok(error, 'voidTransaction harus melempar, bukan menelan galat');
+    assert.match(error.message, /gagal disk/);
+    const row = rowOf(db, 'tx_ok');
+    assert.equal(row.status, 'APPROVED', 'status tidak boleh tertinggal VOID tanpa audit');
+    assert.equal(row.voided_by_user_id, null);
+    assert.equal(row.void_reason, null);
+    assert.equal(auditRows(db, 'tx_ok').length, 0);
+    assert.equal(svc.totalsInRange(decemberRange()).totalIn, before.totalIn, 'saldo tidak boleh bergeser');
+  });
+
+  it('transaksi organisasi lain tidak bisa ditolak maupun di-void: 404, tanpa membocorkan keberadaannya', async () => {
+    const { db, svc, owner, treasurer } = world();
+    mkAccount(db, 'acc_lain', OTHER_ORG);
+    mkTransaction(db, {
+      id: 'tx_pending', organizationId: OTHER_ORG, accountId: 'acc_lain',
+      amount: 100000, occurredOn: '2026-12-10', createdBy: treasurer, status: 'PENDING'
+    });
+    mkTransaction(db, {
+      id: 'tx_ok', organizationId: OTHER_ORG, accountId: 'acc_lain',
+      amount: 100000, occurredOn: '2026-12-10', createdBy: treasurer, approvedBy: owner
+    });
+
+    await assert.rejects(
+      () => svc.rejectTransaction({
+        organizationId: ORG, transactionId: 'tx_pending', actorUserId: owner, reason: 'punya orang lain'
+      }),
+      (err) => {
+        assert.equal(err.status, 404);
+        assert.equal(err.code, 'TRANSACTION_NOT_FOUND');
+        return true;
+      }
+    );
+    await assert.rejects(
+      () => svc.voidTransaction({
+        organizationId: ORG, transactionId: 'tx_ok', actorUserId: owner, reason: 'punya orang lain'
+      }),
+      (err) => {
+        assert.equal(err.status, 404);
+        assert.equal(err.code, 'TRANSACTION_NOT_FOUND');
+        return true;
+      }
+    );
+
+    assert.equal(rowOf(db, 'tx_pending').status, 'PENDING');
+    assert.equal(rowOf(db, 'tx_ok').status, 'APPROVED');
+    assert.equal(auditRows(db, 'tx_pending').length, 0);
+    assert.equal(auditRows(db, 'tx_ok').length, 0);
+  });
+});

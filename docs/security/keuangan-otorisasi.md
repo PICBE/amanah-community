@@ -209,3 +209,38 @@ disemai di `migrations/0001_sprint1_foundation.sql`; `finance:settings`,
 `migrations/0019_finance_foundation.sql`. Pemetaan `finance:approve` ke peran
 masih **keputusan terbuka pemilik** (lihat `docs/handoff-keuangan-inventaris.md`),
 jangan diubah tanpa persetujuannya.
+
+## 7b. Penerapan §7a di rute (2026-12-26)
+
+§7a tidak berubah: **`FinanceService` tetap tidak memeriksa izin.** Yang
+ditambahkan adalah bukti bahwa lapisan rute melakukannya lewat satu penjaga,
+`financeGuard()` di `workers/index.js`. Setiap rute `/api/finance/*` menyebut
+kode izinnya secara eksplisit dan memeriksanya **sebelum** layanan dipanggil:
+
+- `finance:record` → `POST transactions` (`recordTransaction`);
+- `finance:approve` → `POST transactions/:id/approve|reject|void`
+  (`approveTransaction`, `rejectTransaction`, `voidTransaction`);
+- `finance:view` → `GET accounts|categories|transactions` dan `GET settings`
+  (`getSettings`);
+- `finance:settings` → `PUT settings` (`updateSettings`);
+- `finance:period:view` / `finance:close` → `GET periods` / `POST periods`;
+- `POST periods/:id/reopen` → **tanpa** syarat izin (pengecualian §2:
+  `reopenPeriod` membaca peran `ORG_OWNER` sendiri).
+
+Dua hal yang harus dijaga bila rute ini disentuh lagi. Pertama, `finance:view`,
+`finance:record`, dan `finance:approve` adalah izin **tingkat unit**
+(`role_permissions` per peran unit), sehingga penjaga harus memanggil
+`rbacService.hasPermission(user, unitId, code)` dengan `context.unitId`, bukan
+`hasOrganizationPermission()` — yang terakhir membaca `organization_memberships`
+dan karena itu selalu `false` untuk ketiga kode tersebut. Kedua, endpoint tulis
+memakai `requireUnit: true`: panggilan tanpa konteks unit dijawab **400**, bukan
+403, supaya pemanggil tahu yang kurang adalah pilihan unit, bukan wewenang.
+
+**Konsekuensinya bila penjaga ini dilepas:** selama rute belum ada, siapa pun
+yang bisa memanggil layanan bisa mencatat dan menyetujui; sekarang, tanpa
+`financeGuard()` di satu rute saja, siapa pun yang **login** bisa mencatat dan
+menyetujui transaksi lewat rute itu. Pemisahan tugas di layanan hanya mencegah
+penyetujuan sendiri, bukan penyetujuan oleh orang tak berwenang. Uji yang
+menjaga: `tests/integration/rute-keuangan.test.js` (9 uji) — 401 tanpa sesi,
+403 untuk pemegang izin yang salah, dan 403 untuk pemilik organisasi tanpa unit
+saat membaca daftar.

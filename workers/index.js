@@ -8,6 +8,8 @@ import { OrganizationNotificationService } from '../src/modules/notifications/or
 import { OrganizationService } from '../src/modules/organization/organizationService.js';
 import { SupportReportService } from '../src/modules/support/supportReportService.js';
 import { PlatformStaffService, PLATFORM_ROLE_CODES } from '../src/modules/platform/platformStaffService.js';
+import { FinanceService } from '../src/modules/finance/financeService.js';
+import { InventoryService } from '../src/modules/inventory/inventoryService.js';
 // Hanya untuk ID kejadian pada galat tak terduga (tidak ada data pengguna).
 import { generateId } from '../src/core/crypto.js';
 import { vapidPublicKeyFromEnv } from '../src/modules/notifications/webpush.js';
@@ -150,6 +152,14 @@ async function handleApiRequest(request, env, url, ctx) {
   // `platform:staff:grant` dan `platform:staff:revoke` TERPISAH satu sama lain
   // dan dari notify/maintenance/reports.
   const platformStaffService = new PlatformStaffService(db, { env });
+  // Keuangan: akun, kategori, transaksi, tutup buku. Layanan ini TIDAK
+  // memeriksa izin (lihat `docs/security/keuangan-otorisasi.md` §7a), jadi
+  // setiap rute di bawah wajib memeriksa izin unit dulu.
+  const financeService = new FinanceService(db);
+  // Inventaris: data induk barang + stok opname. Sama seperti layanan keuangan,
+  // layanan ini TIDAK memeriksa izin — setiap rute `/api/inventory/*` wajib
+  // memeriksa izin unit lebih dulu (lihat penjaga di bawah).
+  const inventoryService = new InventoryService(db);
 
   // CORS & Security Headers
   const baseHeaders = {
@@ -1454,6 +1464,673 @@ async function handleApiRequest(request, env, url, ctx) {
         return jsonResponse({ success: true, data: result }, 200, baseHeaders);
       } catch (e) {
         return jsonResponse({ success: false, error: e.message }, 400, baseHeaders);
+      }
+    }
+
+    /* ==============================================================
+     * KEUANGAN (akun, kategori, transaksi, pengaturan, tutup buku)
+     *
+     * Aturan yang mengikat blok ini (docs/security/keuangan-otorisasi.md):
+     *
+     *   1. `FinanceService` TIDAK memeriksa izin (§7a). Setiap rute di sini
+     *      memeriksa izin SEBELUM memanggil layanan — tanpa itu, siapa pun yang
+     *      login bisa mencatat dan menyetujui transaksi.
+     *   2. `finance:view`, `finance:record`, `finance:approve` adalah izin
+     *      TINGKAT UNIT (`role_permissions` per peran unit), sedangkan
+     *      `hasOrganizationPermission()` membacanya dari
+     *      `organization_memberships` dan karena itu selalu false. Jadi izin
+     *      unit diperiksa dengan `hasPermission(user, unitId, …)` pada unit
+     *      konteks. Tiga jenis izin yang menurut migrasi 0034 memang dipegang
+     *      ORG_OWNER (`finance:settings`, `finance:close`,
+     *      `finance:period:view`) menerima jalur organisasi juga.
+     *   3. `reopen` TIDAK diberi syarat izin di rute: `reopenPeriod` membaca
+     *      peran `ORG_OWNER` dari `organization_memberships` dan itu keputusan
+     *      domain (§2). Menambahkan syarat izin di sini akan menyamarkan alasan
+     *      kenapa jalurnya berbeda.
+     *   4. Konteks (`organizationId`/`unitId`) selalu dibangun ulang lewat
+     *      `resolveContext()`, tidak pernah dipercaya dari body/query (§3).
+     *   5. Galat `FinanceError` tidak diterjemahkan ulang di sini: ia membawa
+     *      `status` dan `code`, dan penangkap terakhir mengubahnya menjadi
+     *      jawaban HTTP yang sama (§6.2).
+     * ============================================================== */
+    if (url.pathname.startsWith('/api/finance/')) {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+
+      /**
+       * Penjaga akses keuangan: verifikasi konteks + izin.
+       *
+       * `allowOrganization` dipakai HANYA untuk izin yang memang diberikan pada
+       * tingkat organisasi (migrasi 0034). `requireUnit` dipakai untuk endpoint
+       * tulis: mencatat kas adalah tindakan di dalam satu unit, jadi konteks
+       * tanpa unit ditolak alih-alih diam-diam memilih unit pertama.
+       */
+      const financeGuard = async ({ permission, organizationId, unitId, requireUnit = false, allowOrganization = false }) => {
+        const context = await rbacService.resolveContext(session.user.id, { organizationId, unitId });
+        if (!context.organizationId) {
+          return {
+            ok: false,
+            response: jsonResponse(
+              {
+                success: false,
+                error: 'Organisasi tidak ditemukan atau keanggotaan Anda di sana sudah tidak aktif'
+              },
+              403,
+              baseHeaders
+            )
+          };
+        }
+        if (requireUnit && !context.unitId) {
+          return {
+            ok: false,
+            response: jsonResponse(
+              {
+                success: false,
+                error: 'Pilih unit lebih dulu: pencatatan dan persetujuan keuangan dilakukan di dalam unit'
+              },
+              400,
+              baseHeaders
+            )
+          };
+        }
+
+        // `permission === null` berarti rute ini sengaja tidak memeriksa izin
+        // di sini (hanya `reopen`, yang aturannya ada di layanan).
+        if (permission) {
+          const allowedByUnit = context.unitId
+            ? await rbacService.hasPermission(session.user.id, context.unitId, permission)
+            : false;
+          const allowedByOrganization = allowOrganization && !allowedByUnit
+            ? await rbacService.hasOrganizationPermission(session.user.id, context.organizationId, permission)
+            : false;
+
+          if (!allowedByUnit && !allowedByOrganization) {
+            return {
+              ok: false,
+              response: jsonResponse(
+                { success: false, error: 'Anda tidak memiliki izin untuk tindakan keuangan ini' },
+                403,
+                baseHeaders
+              )
+            };
+          }
+        }
+
+        return { ok: true, context };
+      };
+
+      const financeOrganizationId = (body) =>
+        (body && (body.organizationId ?? body.organization_id)) || url.searchParams.get('organization_id') || url.searchParams.get('organizationId') || undefined;
+      const financeUnitId = (body) =>
+        (body && (body.unitId ?? body.unit_id)) || url.searchParams.get('unit_id') || url.searchParams.get('unitId') || undefined;
+
+      /* --------------------------------------------------- akun kas */
+      if (url.pathname === '/api/finance/accounts' && request.method === 'GET') {
+        const guard = await financeGuard({
+          permission: 'finance:view',
+          organizationId: financeOrganizationId(null),
+          unitId: financeUnitId(null)
+        });
+        if (!guard.ok) return guard.response;
+
+        const accounts = financeService.listAccounts({
+          organizationId: guard.context.organizationId,
+          includeInactive: url.searchParams.get('include_inactive') === 'true'
+        });
+        return jsonResponse({ success: true, data: { accounts } }, 200, baseHeaders);
+      }
+
+      /* ----------------------------------------------- kategori kas */
+      if (url.pathname === '/api/finance/categories' && request.method === 'GET') {
+        const guard = await financeGuard({
+          permission: 'finance:view',
+          organizationId: financeOrganizationId(null),
+          unitId: financeUnitId(null)
+        });
+        if (!guard.ok) return guard.response;
+
+        const categories = financeService.listCategories({
+          organizationId: guard.context.organizationId,
+          direction: url.searchParams.get('direction') || null,
+          includeInactive: url.searchParams.get('include_inactive') === 'true'
+        });
+        return jsonResponse({ success: true, data: { categories } }, 200, baseHeaders);
+      }
+
+      /* ------------------------------------------------- transaksi */
+      if (url.pathname === '/api/finance/transactions' && request.method === 'GET') {
+        // Tanpa `requireUnit`: membaca daftar hanya menuntut izin, dan izin
+        // `finance:view` adalah izin unit — pemegangnya selalu punya unit di
+        // konteks, jadi daftar tidak pernah dijalankan dengan unit kosong dan
+        // tidak bisa membocorkan transaksi unit lain. Yang tidak punya izin
+        // (mis. ORG_OWNER tanpa keanggotaan unit) dijawab 403 di penjaga.
+        const guard = await financeGuard({
+          permission: 'finance:view',
+          organizationId: financeOrganizationId(null),
+          unitId: financeUnitId(null)
+        });
+        if (!guard.ok) return guard.response;
+
+        // `status` boleh diulang (`?status=PENDING&status=APPROVED`) atau
+        // dipisah koma; nama parameter `statuses` diterima juga.
+        const rawStatus = [
+          ...url.searchParams.getAll('status'),
+          ...url.searchParams.getAll('statuses')
+        ]
+          .filter((v) => typeof v === 'string' && v.length > 0)
+          .flatMap((v) => v.split(','))
+          .map((v) => v.trim())
+          .filter(Boolean);
+
+        const transactions = financeService.listTransactions({
+          organizationId: guard.context.organizationId,
+          // Daftar transaksi selalu dipersempit ke unit konteks: izin yang
+          // diperiksa adalah izin unit itu, bukan izin seluruh organisasi.
+          unitId: guard.context.unitId,
+          accountId: url.searchParams.get('account_id') || url.searchParams.get('accountId') || null,
+          status: rawStatus.length > 0 ? rawStatus : null,
+          start: url.searchParams.get('start') || null,
+          end: url.searchParams.get('end') || null,
+          limit: url.searchParams.get('limit') || undefined
+        });
+        return jsonResponse({ success: true, data: { transactions } }, 200, baseHeaders);
+      }
+
+      if (url.pathname === '/api/finance/transactions' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        const guard = await financeGuard({
+          permission: 'finance:record',
+          organizationId: financeOrganizationId(body.data),
+          unitId: financeUnitId(body.data),
+          requireUnit: true
+        });
+        if (!guard.ok) return guard.response;
+
+        const transaction = await financeService.recordTransaction({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          accountId: body.data.accountId ?? body.data.account_id,
+          direction: body.data.direction,
+          // Nominal dari JSON bisa berupa string ("150000") atau float; layanan
+          // menuntut bilangan bulat > 0 dan menolak sisanya dengan 400.
+          amount: typeof body.data.amount === 'string' ? Number(body.data.amount) : body.data.amount,
+          occurredOn: body.data.occurredOn ?? body.data.occurred_on,
+          description: body.data.description,
+          categoryId: body.data.categoryId ?? body.data.category_id ?? null,
+          counterparty: body.data.counterparty ?? null,
+          restrictionPurpose: body.data.restrictionPurpose ?? body.data.restriction_purpose ?? null,
+          clientKey: body.data.clientKey ?? body.data.client_key ?? null,
+          actorUserId: session.user.id
+        });
+        return jsonResponse({ success: true, data: transaction }, 201, baseHeaders);
+      }
+
+      /* ---------------------------- setujui / tolak / batalkan / balik */
+      const financeActionMatch = url.pathname.match(
+        /^\/api\/finance\/transactions\/([^/]+)\/(approve|reject|void|reversal)$/
+      );
+      if (financeActionMatch && request.method === 'POST') {
+        const transactionId = financeActionMatch[1];
+        const action = financeActionMatch[2];
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        // Membatalkan (VOID) dan membalik mengubah angka saldo, jadi izinnya
+        // sama dengan menyetujui (§7a). Yang perlu izin `finance:approve`
+        // hanyalah approve/reject/void; pembalik adalah pencatatan transaksi
+        // baru, tetapi ia juga mengubah saldo → tetap izin menyetujui.
+        const guard = await financeGuard({
+          permission: 'finance:approve',
+          organizationId: financeOrganizationId(body.data),
+          unitId: financeUnitId(body.data),
+          requireUnit: true
+        });
+        if (!guard.ok) return guard.response;
+
+        if (action === 'approve') {
+          const result = await financeService.approveTransaction({
+            organizationId: guard.context.organizationId,
+            transactionId,
+            actorUserId: session.user.id
+          });
+          return jsonResponse({ success: true, data: result }, 200, baseHeaders);
+        }
+
+        if (action === 'reject') {
+          const result = await financeService.rejectTransaction({
+            organizationId: guard.context.organizationId,
+            transactionId,
+            actorUserId: session.user.id,
+            reason: body.data.reason
+          });
+          return jsonResponse({ success: true, data: result }, 200, baseHeaders);
+        }
+
+        if (action === 'void') {
+          const result = await financeService.voidTransaction({
+            organizationId: guard.context.organizationId,
+            transactionId,
+            actorUserId: session.user.id,
+            reason: body.data.reason
+          });
+          return jsonResponse({ success: true, data: result }, 200, baseHeaders);
+        }
+
+        const result = await financeService.createReversal({
+          organizationId: guard.context.organizationId,
+          transactionId,
+          occurredOn: body.data.occurredOn ?? body.data.occurred_on ?? null,
+          actorUserId: session.user.id,
+          description: body.data.description ?? null
+        });
+        return jsonResponse({ success: true, data: result }, 201, baseHeaders);
+      }
+
+      /* ------------------------------------------------ pengaturan */
+      if (url.pathname === '/api/finance/settings' && request.method === 'GET') {
+        const guard = await financeGuard({
+          permission: 'finance:view',
+          organizationId: financeOrganizationId(null),
+          unitId: financeUnitId(null),
+          allowOrganization: true
+        });
+        if (!guard.ok) return guard.response;
+
+        return jsonResponse(
+          { success: true, data: financeService.getSettings({ organizationId: guard.context.organizationId }) },
+          200,
+          baseHeaders
+        );
+      }
+
+      if (url.pathname === '/api/finance/settings' && request.method === 'PUT') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        // `finance:settings` diberikan kepada ORG_OWNER pada TINGKAT ORGANISASI
+        // (migrasi 0034), jadi jalur organisasi memang harus diterima di sini.
+        const guard = await financeGuard({
+          permission: 'finance:settings',
+          organizationId: financeOrganizationId(body.data),
+          unitId: financeUnitId(body.data),
+          allowOrganization: true
+        });
+        if (!guard.ok) return guard.response;
+
+        const settings = await financeService.updateSettings({
+          organizationId: guard.context.organizationId,
+          actorUserId: session.user.id,
+          approvalMode: body.data.approvalMode ?? body.data.approval_mode ?? null,
+          strictThreshold: body.data.strictThreshold ?? body.data.strict_threshold ?? null,
+          requireSeparateApprover: body.data.requireSeparateApprover ?? body.data.require_separate_approver ?? null,
+          periodCloseMode: body.data.periodCloseMode ?? body.data.period_close_mode ?? null
+        });
+        return jsonResponse({ success: true, data: settings }, 200, baseHeaders);
+      }
+
+      /* ------------------------------------------- periode tutup buku */
+      if (url.pathname === '/api/finance/periods' && request.method === 'GET') {
+        const guard = await financeGuard({
+          permission: 'finance:period:view',
+          organizationId: financeOrganizationId(null),
+          unitId: financeUnitId(null),
+          allowOrganization: true
+        });
+        if (!guard.ok) return guard.response;
+
+        const status = url.searchParams.get('status') || null;
+        if (status && status !== 'OPEN' && status !== 'CLOSED') {
+          return jsonResponse({ success: false, error: 'Status periode harus OPEN atau CLOSED' }, 400, baseHeaders);
+        }
+
+        const periods = financeService.listPeriods({
+          organizationId: guard.context.organizationId,
+          accountId: url.searchParams.get('account_id') || url.searchParams.get('accountId') || null,
+          status,
+          limit: url.searchParams.get('limit') || undefined
+        });
+        return jsonResponse({ success: true, data: { periods } }, 200, baseHeaders);
+      }
+
+      if (url.pathname === '/api/finance/periods' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        const guard = await financeGuard({
+          permission: 'finance:close',
+          organizationId: financeOrganizationId(body.data),
+          unitId: financeUnitId(body.data),
+          allowOrganization: true
+        });
+        if (!guard.ok) return guard.response;
+
+        const period = await financeService.closePeriod({
+          organizationId: guard.context.organizationId,
+          accountId: body.data.accountId ?? body.data.account_id ?? null,
+          periodStart: body.data.periodStart ?? body.data.period_start,
+          periodEnd: body.data.periodEnd ?? body.data.period_end ?? null,
+          periodKind: body.data.periodKind ?? body.data.period_kind ?? 'MONTHLY',
+          actorUserId: session.user.id
+        });
+        return jsonResponse({ success: true, data: period }, 201, baseHeaders);
+      }
+
+      const reopenMatch = url.pathname.match(/^\/api\/finance\/periods\/([^/]+)\/reopen$/);
+      if (reopenMatch && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        // Tanpa syarat izin: `reopenPeriod` sendiri yang memeriksa peran
+        // ORG_OWNER (§2 dokumen). Di sini hanya konteks yang diverifikasi.
+        const guard = await financeGuard({
+          permission: null,
+          organizationId: financeOrganizationId(body.data),
+          unitId: financeUnitId(body.data)
+        });
+        if (!guard.ok) return guard.response;
+
+        const period = await financeService.reopenPeriod({
+          organizationId: guard.context.organizationId,
+          periodId: reopenMatch[1],
+          actorUserId: session.user.id,
+          reason: body.data.reason
+        });
+        return jsonResponse({ success: true, data: period }, 200, baseHeaders);
+      }
+    }
+
+    /* ==================================================================== */
+    /* ============================ INVENTARIS ============================ */
+    /* ==================================================================== */
+    /**
+     * Rute `/api/inventory/*` — data induk barang dan stok opname.
+     *
+     * Aturan yang sama seperti blok keuangan di atas:
+     *   1. `InventoryService` tidak memeriksa izin; izin ditegakkan DI SINI.
+     *   2. Semua izin inventaris adalah IZIN UNIT (`inventory:*` ada di
+     *      `role_permissions` per peran unit). Karena itu penjaga memakai
+     *      `context.unitId`, tidak pernah `hasOrganizationPermission()` —
+     *      memakainya di sini akan selalu bernilai `false` dan menutup rute
+     *      untuk semua orang.
+     *   3. `organizationId`/`unitId` dari body atau query hanya preferensi;
+     *      `resolveContext()` membangun ulang konteksnya dari database.
+     *   4. `recordedQty`, `status`, dan angka stok TIDAK dibaca dari body:
+     *      semuanya dihitung layanan/database.
+     *   5. `InventoryError` membawa `status` + `code`; penangkap terakhir
+     *      menerjemahkannya menjadi jawaban HTTP yang sama.
+     */
+    if (url.pathname.startsWith('/api/inventory/')) {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+
+      const inventoryGuard = async ({ permission, organizationId, unitId, requireUnit = false }) => {
+        const context = await rbacService.resolveContext(session.user.id, { organizationId, unitId });
+        if (!context.organizationId) {
+          return {
+            ok: false,
+            response: jsonResponse(
+              {
+                success: false,
+                error: 'Organisasi tidak ditemukan atau keanggotaan Anda di sana sudah tidak aktif'
+              },
+              403,
+              baseHeaders
+            )
+          };
+        }
+        if (requireUnit && !context.unitId) {
+          return {
+            ok: false,
+            response: jsonResponse(
+              {
+                success: false,
+                error: 'Pilih unit lebih dulu: pencatatan inventaris dilakukan di dalam unit'
+              },
+              400,
+              baseHeaders
+            )
+          };
+        }
+
+        const allowed = context.unitId
+          ? await rbacService.hasPermission(session.user.id, context.unitId, permission)
+          : false;
+        if (!allowed) {
+          return {
+            ok: false,
+            response: jsonResponse(
+              { success: false, error: 'Anda tidak memiliki izin untuk tindakan inventaris ini' },
+              403,
+              baseHeaders
+            )
+          };
+        }
+        return { ok: true, context };
+      };
+
+      const invOrganizationId = (body) =>
+        (body && (body.organizationId ?? body.organization_id)) ||
+        url.searchParams.get('organization_id') ||
+        url.searchParams.get('organizationId') ||
+        undefined;
+      const invUnitId = (body) =>
+        (body && (body.unitId ?? body.unit_id)) ||
+        url.searchParams.get('unit_id') ||
+        url.searchParams.get('unitId') ||
+        undefined;
+      /** Query string "true"/"1"/"ya" → true; selain itu false. */
+      const queryFlag = (name) => {
+        const raw = url.searchParams.get(name);
+        return raw === '1' || raw === 'true' || raw === 'ya';
+      };
+
+      /* ------------------------------------------------- data induk barang */
+
+      if (url.pathname === '/api/inventory/items' && request.method === 'GET') {
+        const guard = await inventoryGuard({
+          permission: 'inventory:view',
+          organizationId: invOrganizationId(null),
+          unitId: invUnitId(null)
+        });
+        if (!guard.ok) return guard.response;
+
+        const items = inventoryService.listItems({
+          organizationId: guard.context.organizationId,
+          unitId: url.searchParams.get('unit_id') || url.searchParams.get('unitId') || null,
+          kind: url.searchParams.get('kind') || null,
+          includeInactive: queryFlag('include_inactive') || queryFlag('includeInactive'),
+          lowStockOnly: queryFlag('low_stock') || queryFlag('lowStock'),
+          search: url.searchParams.get('q') || null,
+          limit: url.searchParams.get('limit') || undefined
+        });
+        return jsonResponse({ success: true, data: { items } }, 200, baseHeaders);
+      }
+
+      if (url.pathname === '/api/inventory/items' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        // Menambah data induk barang = `inventory:manage` (BENDAHARA, OWNER).
+        const guard = await inventoryGuard({
+          permission: 'inventory:manage',
+          organizationId: invOrganizationId(body.data),
+          unitId: invUnitId(body.data)
+        });
+        if (!guard.ok) return guard.response;
+
+        const item = await inventoryService.createItem({
+          organizationId: guard.context.organizationId,
+          // Unit diambil dari KONTEKS, bukan dari body: kalau klien boleh
+          // memilih unit, barang bisa dimasukkan ke unit yang bukan haknya.
+          unitId: guard.context.unitId || null,
+          sku: body.data.sku ?? null,
+          name: body.data.name,
+          category: body.data.category ?? null,
+          kind: body.data.kind ?? 'WAKAF',
+          isRestricted: body.data.isRestricted ?? body.data.is_restricted ?? true,
+          uom: body.data.uom ?? 'pcs',
+          minStock: body.data.minStock ?? body.data.min_stock ?? 0,
+          actorUserId: session.user.id
+        });
+        return jsonResponse({ success: true, data: item }, 201, baseHeaders);
+      }
+
+      const itemMatch = url.pathname.match(/^\/api\/inventory\/items\/([^/]+)$/);
+      if (itemMatch && request.method === 'GET') {
+        const guard = await inventoryGuard({
+          permission: 'inventory:view',
+          organizationId: invOrganizationId(null),
+          unitId: invUnitId(null)
+        });
+        if (!guard.ok) return guard.response;
+
+        const item = inventoryService.getItem({
+          organizationId: guard.context.organizationId,
+          itemId: itemMatch[1]
+        });
+        return jsonResponse({ success: true, data: item }, 200, baseHeaders);
+      }
+
+      if (itemMatch && request.method === 'PUT') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        const guard = await inventoryGuard({
+          permission: 'inventory:manage',
+          organizationId: invOrganizationId(body.data),
+          unitId: invUnitId(body.data)
+        });
+        if (!guard.ok) return guard.response;
+
+        const item = await inventoryService.updateItem({
+          organizationId: guard.context.organizationId,
+          itemId: itemMatch[1],
+          sku: body.data.sku,
+          name: body.data.name,
+          category: body.data.category,
+          kind: body.data.kind,
+          isRestricted: body.data.isRestricted ?? body.data.is_restricted,
+          uom: body.data.uom,
+          minStock: body.data.minStock ?? body.data.min_stock,
+          isActive: body.data.isActive ?? body.data.is_active,
+          actorUserId: session.user.id
+        });
+        return jsonResponse({ success: true, data: item }, 200, baseHeaders);
+      }
+
+      /* ------------------------------------------------------- stok opname */
+
+      if (url.pathname === '/api/inventory/stocktakes' && request.method === 'GET') {
+        const guard = await inventoryGuard({
+          permission: 'inventory:view',
+          organizationId: invOrganizationId(null),
+          unitId: invUnitId(null)
+        });
+        if (!guard.ok) return guard.response;
+
+        const status = url.searchParams.get('status') || null;
+        if (status && status !== 'DRAFT' && status !== 'COMPLETED') {
+          return jsonResponse(
+            { success: false, error: 'Status stok opname harus DRAFT atau COMPLETED' },
+            400,
+            baseHeaders
+          );
+        }
+
+        const stocktakes = inventoryService.listStocktakes({
+          organizationId: guard.context.organizationId,
+          unitId: url.searchParams.get('unit_id') || url.searchParams.get('unitId') || null,
+          status,
+          limit: url.searchParams.get('limit') || undefined
+        });
+        return jsonResponse({ success: true, data: { stocktakes } }, 200, baseHeaders);
+      }
+
+      if (url.pathname === '/api/inventory/stocktakes' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        // Memulai hitung fisik = `inventory:stocktake` (BENDAHARA, KETUA, OWNER).
+        const guard = await inventoryGuard({
+          permission: 'inventory:stocktake',
+          organizationId: invOrganizationId(body.data),
+          unitId: invUnitId(body.data)
+        });
+        if (!guard.ok) return guard.response;
+
+        const stocktake = await inventoryService.createStocktake({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId || null,
+          locationId: body.data.locationId ?? body.data.location_id ?? null,
+          periodLabel: body.data.periodLabel ?? body.data.period_label ?? null,
+          notes: body.data.notes ?? null,
+          // Petugas yang menghitung selalu sesi yang sedang login.
+          performedBy: session.user.id
+        });
+        return jsonResponse({ success: true, data: stocktake }, 201, baseHeaders);
+      }
+
+      const stocktakeMatch = url.pathname.match(/^\/api\/inventory\/stocktakes\/([^/]+)$/);
+      if (stocktakeMatch && request.method === 'GET') {
+        const guard = await inventoryGuard({
+          permission: 'inventory:view',
+          organizationId: invOrganizationId(null),
+          unitId: invUnitId(null)
+        });
+        if (!guard.ok) return guard.response;
+
+        const stocktake = inventoryService.getStocktake({
+          organizationId: guard.context.organizationId,
+          stocktakeId: stocktakeMatch[1]
+        });
+        return jsonResponse({ success: true, data: stocktake }, 200, baseHeaders);
+      }
+
+      const stocktakeLineMatch = url.pathname.match(/^\/api\/inventory\/stocktakes\/([^/]+)\/lines$/);
+      if (stocktakeLineMatch && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        const guard = await inventoryGuard({
+          permission: 'inventory:stocktake',
+          organizationId: invOrganizationId(body.data),
+          unitId: invUnitId(body.data)
+        });
+        if (!guard.ok) return guard.response;
+
+        const stocktake = await inventoryService.addLine({
+          organizationId: guard.context.organizationId,
+          stocktakeId: stocktakeLineMatch[1],
+          itemId: body.data.itemId ?? body.data.item_id,
+          physicalQty: body.data.physicalQty ?? body.data.physical_qty,
+          reason: body.data.reason ?? null
+        });
+        return jsonResponse({ success: true, data: stocktake }, 200, baseHeaders);
+      }
+
+      const stocktakeCompleteMatch = url.pathname.match(/^\/api\/inventory\/stocktakes\/([^/]+)\/complete$/);
+      if (stocktakeCompleteMatch && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        // Menyelesaikan opname = menyetujui selisihnya. Izin terpisah dan
+        // SENGAJA tidak dipegang BENDAHARA: orang yang menghitung fisik tidak
+        // boleh menjadi orang yang mengesahkan angkanya. Migrasi 0036 memberi
+        // izin ini kepada KETUA dan OWNER unit.
+        const guard = await inventoryGuard({
+          permission: 'inventory:stocktake:approve',
+          organizationId: invOrganizationId(body.data),
+          unitId: invUnitId(body.data),
+          requireUnit: true
+        });
+        if (!guard.ok) return guard.response;
+
+        const stocktake = await inventoryService.completeStocktake({
+          organizationId: guard.context.organizationId,
+          stocktakeId: stocktakeCompleteMatch[1],
+          approvedBy: session.user.id
+        });
+        return jsonResponse({ success: true, data: stocktake }, 200, baseHeaders);
       }
     }
 

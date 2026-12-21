@@ -473,6 +473,169 @@ export class FinanceService {
 
   /* -------------------------------------------------------------- daftar */
 
+  /**
+   * Daftar transaksi satu organisasi, terbaru dulu.
+   *
+   * Sengaja hanya membaca, bukan menghitung ulang saldo: angka saldo lahir dari
+   * `totalsInRange` / `openingBalance` supaya keduanya bisa dibandingkan.
+   *
+   * `status` menerima satu nilai atau array. Nilai tak dikenal ditolak, bukan
+   * diabaikan — filter yang diam-diam salah lebih berbahaya daripada galat.
+   */
+  listTransactions({
+    organizationId,
+    accountId = null,
+    unitId = null,
+    status = null,
+    start = null,
+    end = null,
+    limit = MAX_ROWS
+  }) {
+    const statuses = status === null || status === undefined
+      ? null
+      : (Array.isArray(status) ? status : [status]);
+    if (statuses) {
+      const known = ['DRAFT', 'PENDING', 'APPROVED', 'REJECTED', 'VOID'];
+      for (const s of statuses) {
+        if (!known.includes(s)) {
+          throw new FinanceError(`Status transaksi tidak dikenal: ${s}`, 400, 'INVALID_STATUS');
+        }
+      }
+    }
+    const from = start ? assertDate(start, 'start') : null;
+    const to = end ? assertDate(end, 'end') : null;
+    if (from && to && to < from) {
+      throw new FinanceError('Tanggal akhir tidak boleh lebih awal dari tanggal mulai', 400, 'INVALID_RANGE');
+    }
+
+    // Status disusun menjadi satu klausa `IN (?, ?, …)` dengan jumlah tanda tanya
+    // sesuai panjangnya. Daftar status kosong berarti "tanpa filter status" agar
+    // pemanggil tidak menerima hasil kosong hanya karena mengirim array kosong.
+    const statusPlaceholders = statuses && statuses.length > 0
+      ? statuses.map(() => '?').join(', ')
+      : null;
+
+    const sql = `
+      SELECT t.id, t.unit_id, t.account_id, t.category_id, t.direction, t.amount,
+             t.occurred_on, t.description, t.counterparty, t.status, t.approval_mode,
+             t.reverses_id, t.created_by_user_id, t.approved_by_user_id, t.approved_at,
+             t.voided_at, t.void_reason, t.created_at,
+             a.name AS account_name,
+             c.name AS category_name
+      FROM finance_transactions t
+      LEFT JOIN finance_accounts a ON a.id = t.account_id
+      LEFT JOIN finance_categories c ON c.id = t.category_id
+      WHERE t.organization_id = ?
+        AND (? IS NULL OR t.account_id = ?)
+        AND (? IS NULL OR t.unit_id = ?)
+        AND (? IS NULL OR t.occurred_on >= ?)
+        AND (? IS NULL OR t.occurred_on <= ?)
+        ${statusPlaceholders ? `AND t.status IN (${statusPlaceholders})` : ''}
+      ORDER BY t.occurred_on DESC, t.created_at DESC
+      LIMIT ?
+    `;
+
+    const params = [
+      organizationId,
+      accountId, accountId,
+      unitId, unitId,
+      from, from,
+      to, to,
+      ...(statusPlaceholders ? statuses : []),
+      Math.min(Math.max(Number(limit) || MAX_ROWS, 1), MAX_ROWS)
+    ];
+
+    const rows = this.db.prepare(sql).bind(...params).all().results || [];
+    return rows.map((r) => ({
+      id: r.id,
+      unitId: r.unit_id,
+      accountId: r.account_id,
+      accountName: r.account_name || null,
+      categoryId: r.category_id,
+      categoryName: r.category_name || null,
+      direction: r.direction,
+      amount: Number(r.amount),
+      occurredOn: r.occurred_on,
+      description: r.description,
+      counterparty: r.counterparty,
+      status: r.status,
+      approvalMode: r.approval_mode,
+      reversesId: r.reverses_id,
+      createdBy: r.created_by_user_id,
+      approvedBy: r.approved_by_user_id,
+      approvedAt: r.approved_at,
+      voidedAt: r.voided_at,
+      voidReason: r.void_reason,
+      createdAt: r.created_at
+    }));
+  }
+
+  /**
+   * Daftar akun kas. Saldo TIDAK disertakan: ia harus dihitung per rentang
+   * tanggal (`openingBalance` + `totalsInRange`), bukan disimpan di baris akun.
+   */
+  listAccounts({ organizationId, includeInactive = false, limit = MAX_ROWS }) {
+    const rows = this.db.prepare(`
+      SELECT id, unit_id, code, name, account_type, fund_restriction, fund_purpose,
+             bank_name, account_number, opening_balance, is_active, created_at, updated_at
+      FROM finance_accounts
+      WHERE organization_id = ?
+        AND (? = 1 OR is_active = 1)
+      ORDER BY code ASC
+      LIMIT ?
+    `).bind(
+      organizationId,
+      includeInactive ? 1 : 0,
+      Math.min(Math.max(Number(limit) || MAX_ROWS, 1), MAX_ROWS)
+    ).all().results || [];
+
+    return rows.map((r) => ({
+      id: r.id,
+      unitId: r.unit_id,
+      code: r.code,
+      name: r.name,
+      accountType: r.account_type,
+      fundRestriction: r.fund_restriction,
+      fundPurpose: r.fund_purpose,
+      bankName: r.bank_name,
+      accountNumber: r.account_number,
+      openingBalance: Number(r.opening_balance || 0),
+      isActive: Number(r.is_active) === 1,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at
+    }));
+  }
+
+  /** Daftar kategori transaksi, dikelompokkan menurut arah (`direction`). */
+  listCategories({ organizationId, direction = null, includeInactive = false, limit = MAX_ROWS }) {
+    if (direction !== null && direction !== undefined && direction !== 'IN' && direction !== 'OUT') {
+      throw new FinanceError('Arah kategori harus IN atau OUT', 400, 'INVALID_DIRECTION');
+    }
+    const rows = this.db.prepare(`
+      SELECT id, code, name, direction, parent_id, is_active
+      FROM finance_categories
+      WHERE organization_id = ?
+        AND (? IS NULL OR direction = ?)
+        AND (? = 1 OR is_active = 1)
+      ORDER BY direction ASC, code ASC
+      LIMIT ?
+    `).bind(
+      organizationId,
+      direction ?? null, direction ?? null,
+      includeInactive ? 1 : 0,
+      Math.min(Math.max(Number(limit) || MAX_ROWS, 1), MAX_ROWS)
+    ).all().results || [];
+
+    return rows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      name: r.name,
+      direction: r.direction,
+      parentId: r.parent_id,
+      isActive: Number(r.is_active) === 1
+    }));
+  }
+
   /** Daftar periode organisasi, terbaru dulu. */
   listPeriods({ organizationId, accountId = null, status = null, limit = MAX_ROWS }) {
     const rows = this.db.prepare(`
@@ -664,6 +827,103 @@ export class FinanceService {
       approvalMode: row.approval_mode,
       strictThreshold: Number(row.strict_threshold),
       requireSeparateApprover: Number(row.require_separate_approver) === 1
+    };
+  }
+
+  /**
+   * Ubah pengaturan keuangan organisasi.
+   *
+   * Hanya kolom yang dikirim yang berubah; sisanya tetap. `approval_mode` dan
+   * `period_close_mode` divalidasi di sini karena SQLite tidak bisa menambah
+   * CHECK lewat ALTER TABLE (lihat migrasi 0032).
+   *
+   * `strict_threshold` wajib bilangan bulat ≥ 0: ambang 0 berarti SETIAP
+   * transaksi butuh persetujuan, yang sah-sah saja, sedangkan negatif tidak
+   * punya arti.
+   */
+  async updateSettings({
+    organizationId,
+    actorUserId,
+    approvalMode = null,
+    strictThreshold = null,
+    requireSeparateApprover = null,
+    periodCloseMode = null,
+    now = Date.now()
+  }) {
+    if (!organizationId || !actorUserId) {
+      throw new FinanceError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+
+    const current = this.getSettings({ organizationId });
+
+    let mode = current.approvalMode;
+    if (approvalMode !== null && approvalMode !== undefined) {
+      if (approvalMode !== 'SIMPLE' && approvalMode !== 'STRICT') {
+        throw new FinanceError('Mode persetujuan harus SIMPLE atau STRICT', 400, 'INVALID_APPROVAL_MODE');
+      }
+      mode = approvalMode;
+    }
+
+    let threshold = current.strictThreshold;
+    if (strictThreshold !== null && strictThreshold !== undefined) {
+      if (!Number.isInteger(strictThreshold) || strictThreshold < 0) {
+        throw new FinanceError(
+          'Ambang mode ketat harus bilangan bulat nol atau lebih',
+          400,
+          'INVALID_THRESHOLD'
+        );
+      }
+      threshold = strictThreshold;
+    }
+
+    let separate = current.requireSeparateApprover;
+    if (requireSeparateApprover !== null && requireSeparateApprover !== undefined) {
+      if (typeof requireSeparateApprover !== 'boolean') {
+        throw new FinanceError(
+          'requireSeparateApprover harus true atau false',
+          400,
+          'INVALID_SEPARATE_APPROVER'
+        );
+      }
+      separate = requireSeparateApprover;
+    }
+
+    // `period_close_mode` belum dibaca `getSettings()` (tidak dipakai pemeriksaan
+    // apa pun hari ini), jadi nilai lamanya diambil langsung dari baris tabel.
+    const row = this.db.prepare(
+      'SELECT period_close_mode FROM finance_settings WHERE organization_id = ?'
+    ).bind(organizationId).first();
+    let closeMode = (row && row.period_close_mode) || 'OFF';
+    if (periodCloseMode !== null && periodCloseMode !== undefined) {
+      if (!['OFF', 'MONTHLY', 'YEARLY'].includes(periodCloseMode)) {
+        throw new FinanceError('Mode tutup buku harus OFF, MONTHLY, atau YEARLY', 400, 'INVALID_CLOSE_MODE');
+      }
+      closeMode = periodCloseMode;
+    }
+
+    const updatedAt = new Date(now).toISOString();
+
+    this.db.prepare(`
+      INSERT INTO finance_settings (
+        organization_id, approval_mode, strict_threshold, require_separate_approver,
+        period_close_mode, updated_by_user_id, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(organization_id) DO UPDATE SET
+        approval_mode = excluded.approval_mode,
+        strict_threshold = excluded.strict_threshold,
+        require_separate_approver = excluded.require_separate_approver,
+        period_close_mode = excluded.period_close_mode,
+        updated_by_user_id = excluded.updated_by_user_id,
+        updated_at = excluded.updated_at
+    `).bind(
+      organizationId, mode, threshold, separate ? 1 : 0, closeMode, actorUserId, updatedAt
+    ).run();
+
+    return {
+      ...this.getSettings({ organizationId }),
+      periodCloseMode: closeMode,
+      updatedBy: actorUserId,
+      updatedAt
     };
   }
 
