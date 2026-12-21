@@ -919,12 +919,323 @@ export class FinanceService {
       organizationId, mode, threshold, separate ? 1 : 0, closeMode, actorUserId, updatedAt
     ).run();
 
+    // Jejak audit pengaturan sengaja ditulis ke `audit_logs` (migrasi 0001),
+    // bukan `finance_audit_events`: kolom `entity_table` di tabel keuangan
+    // dibatasi CHECK pada tiga tabel dan `action` pada tujuh aksi, sehingga
+    // "pengaturan diubah" tidak muat di sana tanpa membongkar tabel yang
+    // immutable. `audit_logs` tidak punya batasan itu.
+    this.db.prepare(`
+      INSERT INTO audit_logs (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+      VALUES (?, NULL, ?, 'FINANCE_SETTINGS_UPDATE', 'finance_settings', ?, ?, ?)
+    `).bind(
+      generateId('adt'),
+      actorUserId,
+      organizationId,
+      JSON.stringify({
+        before: { ...current, periodCloseMode: (row && row.period_close_mode) || 'OFF' },
+        after: { approvalMode: mode, strictThreshold: threshold, requireSeparateApprover: separate, periodCloseMode: closeMode }
+      }),
+      organizationId
+    ).run();
+
     return {
       ...this.getSettings({ organizationId }),
       periodCloseMode: closeMode,
       updatedBy: actorUserId,
       updatedAt
     };
+  }
+
+  /* ----------------------------------------------------- data induk akun */
+
+  /** Jenis akun yang diterima skema `finance_accounts`. */
+  static ACCOUNT_TYPES = Object.freeze(['CASH', 'BANK', 'EWALLET', 'OTHER']);
+
+  /**
+   * Buat akun kas baru.
+   *
+   * `unitId` datang dari konteks server (bukan dari body) supaya akun tidak bisa
+   * dititipkan ke unit lain. `openingBalance` boleh negatif — kas bisa saja
+   * sudah minus saat migrasi data lama — tetapi harus bilangan bulat.
+   */
+  async createAccount({
+    organizationId,
+    unitId = null,
+    code,
+    name,
+    accountType = 'CASH',
+    fundRestriction = 'UNRESTRICTED',
+    fundPurpose = null,
+    bankName = null,
+    accountNumber = null,
+    openingBalance = 0,
+    actorUserId,
+    now = Date.now()
+  }) {
+    if (!organizationId || !actorUserId) {
+      throw new FinanceError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+
+    const trimmedCode = typeof code === 'string' ? code.trim() : '';
+    if (trimmedCode.length < 1 || trimmedCode.length > 20) {
+      throw new FinanceError('Kode akun wajib diisi (1–20 karakter)', 400, 'INVALID_ACCOUNT_CODE');
+    }
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      throw new FinanceError('Nama akun wajib diisi (2–120 karakter)', 400, 'INVALID_ACCOUNT_NAME');
+    }
+    if (!FinanceService.ACCOUNT_TYPES.includes(accountType)) {
+      throw new FinanceError(
+        `Jenis akun harus salah satu dari ${FinanceService.ACCOUNT_TYPES.join(', ')}`,
+        400,
+        'INVALID_ACCOUNT_TYPE'
+      );
+    }
+    if (!['UNRESTRICTED', 'RESTRICTED'].includes(fundRestriction)) {
+      throw new FinanceError('Sifat dana harus UNRESTRICTED atau RESTRICTED', 400, 'INVALID_FUND_RESTRICTION');
+    }
+    // Skema menuntut `fund_purpose` terisi untuk dana RESTRICTED; diperiksa di
+    // sini supaya galatnya 400 yang terbaca, bukan pelanggaran CHECK.
+    if (fundRestriction === 'RESTRICTED' && (!fundPurpose || String(fundPurpose).trim().length < 3)) {
+      throw new FinanceError('Dana terbatas wajib menyebutkan peruntukannya', 400, 'FUND_PURPOSE_REQUIRED');
+    }
+    if (!Number.isInteger(openingBalance)) {
+      throw new FinanceError('Saldo awal harus bilangan bulat', 400, 'INVALID_OPENING_BALANCE');
+    }
+
+    const duplicate = this.db.prepare(
+      'SELECT id FROM finance_accounts WHERE organization_id = ? AND code = ?'
+    ).bind(organizationId, trimmedCode).first();
+    if (duplicate) {
+      throw new FinanceError('Kode akun sudah dipakai di organisasi ini', 409, 'ACCOUNT_CODE_TAKEN');
+    }
+
+    const id = generateId('fac');
+    const timestamp = new Date(now).toISOString();
+
+    this.db.prepare(`
+      INSERT INTO finance_accounts (
+        id, organization_id, unit_id, code, name, account_type, fund_restriction,
+        fund_purpose, bank_name, account_number, opening_balance, is_active,
+        created_by_user_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+    `).bind(
+      id, organizationId, unitId, trimmedCode, trimmedName, accountType, fundRestriction,
+      fundPurpose ? String(fundPurpose).trim() : null,
+      bankName ? String(bankName).trim() : null,
+      accountNumber ? String(accountNumber).trim() : null,
+      openingBalance, actorUserId, timestamp, timestamp
+    ).run();
+
+    this.db.prepare(`
+      INSERT INTO audit_logs (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+      VALUES (?, ?, ?, 'FINANCE_ACCOUNT_CREATE', 'finance_accounts', ?, ?, ?)
+    `).bind(
+      generateId('adt'), unitId, actorUserId, id,
+      JSON.stringify({ code: trimmedCode, name: trimmedName, accountType, fundRestriction, openingBalance }),
+      organizationId
+    ).run();
+
+    return this.getAccount({ organizationId, accountId: id });
+  }
+
+  /** Satu akun kas (dipakai jawaban create/update dan rute detail). */
+  getAccount({ organizationId, accountId }) {
+    const r = this.db.prepare(`
+      SELECT id, unit_id, code, name, account_type, fund_restriction, fund_purpose,
+             bank_name, account_number, opening_balance, is_active, created_at, updated_at
+      FROM finance_accounts
+      WHERE organization_id = ? AND id = ?
+    `).bind(organizationId, accountId).first();
+
+    // Akun organisasi lain dijawab "tidak ditemukan", bukan 403: keberadaannya
+    // tidak boleh terbocorkan (aturan yang sama seperti periode).
+    if (!r) throw new FinanceError('Akun tidak ditemukan', 404, 'ACCOUNT_NOT_FOUND');
+
+    return {
+      id: r.id,
+      unitId: r.unit_id,
+      code: r.code,
+      name: r.name,
+      accountType: r.account_type,
+      fundRestriction: r.fund_restriction,
+      fundPurpose: r.fund_purpose,
+      bankName: r.bank_name,
+      accountNumber: r.account_number,
+      openingBalance: Number(r.opening_balance || 0),
+      isActive: Number(r.is_active) === 1,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at
+    };
+  }
+
+  /* ------------------------------------------------- data induk kategori */
+
+  /**
+   * Buat kategori transaksi.
+   *
+   * `direction` wajib IN atau OUT karena skema memisahkannya, dan pasangan
+   * (organisasi, arah, kode) unik.
+   */
+  async createCategory({
+    organizationId,
+    code,
+    name,
+    direction,
+    parentId = null,
+    actorUserId,
+    now = Date.now()
+  }) {
+    if (!organizationId || !actorUserId) {
+      throw new FinanceError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+    if (direction !== 'IN' && direction !== 'OUT') {
+      throw new FinanceError('Arah kategori harus IN atau OUT', 400, 'INVALID_DIRECTION');
+    }
+
+    const trimmedCode = typeof code === 'string' ? code.trim() : '';
+    if (trimmedCode.length < 1 || trimmedCode.length > 20) {
+      throw new FinanceError('Kode kategori wajib diisi (1–20 karakter)', 400, 'INVALID_CATEGORY_CODE');
+    }
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      throw new FinanceError('Nama kategori wajib diisi (2–120 karakter)', 400, 'INVALID_CATEGORY_NAME');
+    }
+
+    if (parentId) {
+      // Induk harus berada di organisasi dan arah yang sama; kalau tidak,
+      // pohon kategori akan bercabang lintas tenant.
+      const parent = this.db.prepare(
+        'SELECT id, direction FROM finance_categories WHERE organization_id = ? AND id = ?'
+      ).bind(organizationId, parentId).first();
+      if (!parent) throw new FinanceError('Kategori induk tidak ditemukan', 404, 'CATEGORY_PARENT_NOT_FOUND');
+      if (parent.direction !== direction) {
+        throw new FinanceError('Kategori induk harus searah dengan kategori baru', 400, 'CATEGORY_PARENT_DIRECTION');
+      }
+    }
+
+    const duplicate = this.db.prepare(
+      'SELECT id FROM finance_categories WHERE organization_id = ? AND direction = ? AND code = ?'
+    ).bind(organizationId, direction, trimmedCode).first();
+    if (duplicate) {
+      throw new FinanceError('Kode kategori sudah dipakai untuk arah ini', 409, 'CATEGORY_CODE_TAKEN');
+    }
+
+    const id = generateId('fct');
+    const timestamp = new Date(now).toISOString();
+
+    this.db.prepare(`
+      INSERT INTO finance_categories (id, organization_id, code, name, direction, parent_id, is_active, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+    `).bind(id, organizationId, trimmedCode, trimmedName, direction, parentId, timestamp).run();
+
+    this.db.prepare(`
+      INSERT INTO audit_logs (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+      VALUES (?, NULL, ?, 'FINANCE_CATEGORY_CREATE', 'finance_categories', ?, ?, ?)
+    `).bind(
+      generateId('adt'), actorUserId, id,
+      JSON.stringify({ code: trimmedCode, name: trimmedName, direction, parentId }),
+      organizationId
+    ).run();
+
+    return {
+      id,
+      code: trimmedCode,
+      name: trimmedName,
+      direction,
+      parentId,
+      isActive: true
+    };
+  }
+
+  /**
+   * Ubah status aktif sebuah kategori (nonaktif = tidak muncul di pemilih,
+   * tetapi transaksi lama yang memakainya tetap terbaca).
+   */
+  async setCategoryActive({ organizationId, categoryId, isActive, actorUserId }) {
+    if (!organizationId || !actorUserId) {
+      throw new FinanceError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+    if (typeof isActive !== 'boolean') {
+      throw new FinanceError('isActive harus true atau false', 400, 'INVALID_ACTIVE_FLAG');
+    }
+
+    const existing = this.db.prepare(
+      'SELECT id, is_active FROM finance_categories WHERE organization_id = ? AND id = ?'
+    ).bind(organizationId, categoryId).first();
+    if (!existing) throw new FinanceError('Kategori tidak ditemukan', 404, 'CATEGORY_NOT_FOUND');
+
+    this.db.prepare('UPDATE finance_categories SET is_active = ? WHERE organization_id = ? AND id = ?')
+      .bind(isActive ? 1 : 0, organizationId, categoryId).run();
+
+    this.db.prepare(`
+      INSERT INTO audit_logs (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+      VALUES (?, NULL, ?, 'FINANCE_CATEGORY_UPDATE', 'finance_categories', ?, ?, ?)
+    `).bind(
+      generateId('adt'), actorUserId, categoryId,
+      JSON.stringify({ before: { isActive: Number(existing.is_active) === 1 }, after: { isActive } }),
+      organizationId
+    ).run();
+
+    return { id: categoryId, isActive };
+  }
+
+  /* ------------------------------------------- ajukan transaksi (DRAFT) */
+
+  /**
+   * Ajukan transaksi berstatus DRAFT supaya masuk antrean persetujuan.
+   *
+   * Hanya DRAFT → PENDING. Transaksi yang ditolak (REJECTED) sengaja TIDAK
+   * bisa diajukan ulang: jejak penolakan harus tetap terbaca, dan pencatat
+   * membuat baris baru bila memang mau memperbaiki. Pembuat transaksi boleh
+   * mengajukannya sendiri — larangan yang berlaku hanya pada PERSETUJUAN.
+   */
+  async submitTransaction({ organizationId, transactionId, actorUserId, now = Date.now() }) {
+    if (!organizationId || !actorUserId) {
+      throw new FinanceError('Sesi tidak sah', 401, 'NO_ACTOR');
+    }
+
+    const tx = this.db.prepare(
+      'SELECT id, status FROM finance_transactions WHERE organization_id = ? AND id = ?'
+    ).bind(organizationId, transactionId).first();
+    if (!tx) throw new FinanceError('Transaksi tidak ditemukan', 404, 'TRANSACTION_NOT_FOUND');
+    if (tx.status !== 'DRAFT') {
+      throw new FinanceError('Hanya transaksi DRAFT yang bisa diajukan', 409, 'TRANSACTION_NOT_DRAFT');
+    }
+
+    const timestamp = new Date(now).toISOString();
+
+    this.db.exec('BEGIN');
+    try {
+      const changed = this.db.prepare(`
+        UPDATE finance_transactions
+        SET status = 'PENDING', updated_at = ?
+        WHERE id = ? AND organization_id = ? AND status = 'DRAFT'
+      `).bind(timestamp, transactionId, organizationId).run();
+
+      // `changes === 0` berarti balapan: baris sudah berubah status sejak
+      // dibaca di atas. Menjawab PENDING tanpa mengubah apa pun akan berbohong.
+      if (!changed.meta || changed.meta.changes === 0) {
+        throw new FinanceError('Transaksi sudah berubah status, muat ulang daftar', 409, 'TRANSACTION_STATE_CHANGED');
+      }
+
+      this.db.prepare(`
+        INSERT INTO finance_audit_events
+          (id, organization_id, entity_table, entity_id, action, actor_user_id, before_json, after_json, reason)
+        VALUES (?, ?, 'finance_transactions', ?, 'SUBMIT', ?, ?, ?, NULL)
+      `).bind(
+        generateId('fae'), organizationId, transactionId, actorUserId,
+        JSON.stringify({ status: 'DRAFT' }),
+        JSON.stringify({ status: 'PENDING', submittedBy: actorUserId, submittedAt: timestamp })
+      ).run();
+
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+
+    return { id: transactionId, status: 'PENDING', submittedBy: actorUserId, submittedAt: timestamp, affectsBalance: false };
   }
 
   /* -------------------------------------------------------- catat transaksi */

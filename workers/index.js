@@ -1596,6 +1596,101 @@ async function handleApiRequest(request, env, url, ctx) {
         return jsonResponse({ success: true, data: { categories } }, 200, baseHeaders);
       }
 
+      if (url.pathname === '/api/finance/accounts' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        // Data induk kas adalah wewenang pengelola keuangan di dalam unit, bukan
+        // sekadar pembaca: `finance:settings` dipakai karena yang memegangnya
+        // (KETUA, OWNER) adalah yang menata pembukuan unit. `requireUnit` tetap
+        // dipasang supaya akun tidak lahir tanpa unit yang jelas.
+        const guard = await financeGuard({
+          permission: 'finance:settings',
+          organizationId: financeOrganizationId(body.data),
+          unitId: financeUnitId(body.data),
+          requireUnit: true
+        });
+        if (!guard.ok) return guard.response;
+
+        const account = await financeService.createAccount({
+          organizationId: guard.context.organizationId,
+          // `unitId` SELALU dari konteks: body tidak boleh menitipkan akun ke
+          // unit lain yang tidak diperiksa izinnya.
+          unitId: guard.context.unitId,
+          code: body.data.code,
+          name: body.data.name,
+          accountType: body.data.accountType ?? body.data.account_type ?? 'CASH',
+          fundRestriction: body.data.fundRestriction ?? body.data.fund_restriction ?? 'UNRESTRICTED',
+          fundPurpose: body.data.fundPurpose ?? body.data.fund_purpose ?? null,
+          bankName: body.data.bankName ?? body.data.bank_name ?? null,
+          accountNumber: body.data.accountNumber ?? body.data.account_number ?? null,
+          openingBalance: Number(body.data.openingBalance ?? body.data.opening_balance ?? 0),
+          actorUserId: session.user.id
+        });
+        return jsonResponse({ success: true, data: account }, 201, baseHeaders);
+      }
+
+      const accountMatch = url.pathname.match(/^\/api\/finance\/accounts\/([^/]+)$/);
+      if (accountMatch && request.method === 'GET') {
+        const guard = await financeGuard({
+          permission: 'finance:view',
+          organizationId: financeOrganizationId(null),
+          unitId: financeUnitId(null)
+        });
+        if (!guard.ok) return guard.response;
+
+        const account = financeService.getAccount({
+          organizationId: guard.context.organizationId,
+          accountId: accountMatch[1]
+        });
+        return jsonResponse({ success: true, data: account }, 200, baseHeaders);
+      }
+
+      if (url.pathname === '/api/finance/categories' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        const guard = await financeGuard({
+          permission: 'finance:settings',
+          organizationId: financeOrganizationId(body.data),
+          unitId: financeUnitId(body.data),
+          requireUnit: true
+        });
+        if (!guard.ok) return guard.response;
+
+        const category = await financeService.createCategory({
+          organizationId: guard.context.organizationId,
+          code: body.data.code,
+          name: body.data.name,
+          direction: body.data.direction,
+          parentId: body.data.parentId ?? body.data.parent_id ?? null,
+          actorUserId: session.user.id
+        });
+        return jsonResponse({ success: true, data: category }, 201, baseHeaders);
+      }
+
+      const categoryMatch = url.pathname.match(/^\/api\/finance\/categories\/([^/]+)$/);
+      if (categoryMatch && request.method === 'PUT') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        const guard = await financeGuard({
+          permission: 'finance:settings',
+          organizationId: financeOrganizationId(body.data),
+          unitId: financeUnitId(body.data),
+          requireUnit: true
+        });
+        if (!guard.ok) return guard.response;
+
+        const category = await financeService.setCategoryActive({
+          organizationId: guard.context.organizationId,
+          categoryId: categoryMatch[1],
+          isActive: body.data.isActive ?? body.data.is_active,
+          actorUserId: session.user.id
+        });
+        return jsonResponse({ success: true, data: category }, 200, baseHeaders);
+      }
+
       /* ------------------------------------------------- transaksi */
       if (url.pathname === '/api/finance/transactions' && request.method === 'GET') {
         // Tanpa `requireUnit`: membaca daftar hanya menuntut izin, dan izin
@@ -1664,6 +1759,32 @@ async function handleApiRequest(request, env, url, ctx) {
           actorUserId: session.user.id
         });
         return jsonResponse({ success: true, data: transaction }, 201, baseHeaders);
+      }
+
+      /* ------------------------------------------ ajukan (DRAFT → PENDING) */
+      // Ditaruh SEBELUM blok aksi umum karena izinnya berbeda: mengajukan
+      // adalah tindakan pencatat (`finance:record`), bukan penyetuju.
+      const financeSubmitMatch = url.pathname.match(
+        /^\/api\/finance\/transactions\/([^/]+)\/submit$/
+      );
+      if (financeSubmitMatch && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        const guard = await financeGuard({
+          permission: 'finance:record',
+          organizationId: financeOrganizationId(body.data),
+          unitId: financeUnitId(body.data),
+          requireUnit: true
+        });
+        if (!guard.ok) return guard.response;
+
+        const result = await financeService.submitTransaction({
+          organizationId: guard.context.organizationId,
+          transactionId: financeSubmitMatch[1],
+          actorUserId: session.user.id
+        });
+        return jsonResponse({ success: true, data: result }, 200, baseHeaders);
       }
 
       /* ---------------------------- setujui / tolak / batalkan / balik */
@@ -2171,7 +2292,7 @@ async function handleApiRequest(request, env, url, ctx) {
         { ...baseHeaders, 'Retry-After': String(err.retryAfterSeconds) }
       );
     }
-    return jsonResponse({ success: false, error: err.message }, status, baseHeaders);
+    return jsonResponse({ success: false, error: err.message, ...(err.code ? { code: err.code } : {}) }, status, baseHeaders);
   }
 }
 
