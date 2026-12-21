@@ -37,6 +37,19 @@ export const EXPORT_TABLES = [
   'institution_profiles',
   'member_profiles',
   'audit_logs',
+  // Modul keuangan & inventaris (migrasi 0019–0021). Induk terlebih dahulu:
+  // finance_accounts & finance_categories sebelum finance_transactions;
+  // inventory_stocktakes sebelum inventory_stocktake_lines.
+  'finance_accounts',
+  'finance_categories',
+  'finance_transactions',
+  'finance_settings',
+  'finance_periods',
+  'inventory_items',
+  'inventory_stocktakes',
+  'inventory_stocktake_lines',
+  'inventory_movements',
+  'print_templates',
   'schema_migrations'
 ];
 
@@ -75,7 +88,17 @@ const SCOPED_TABLES = new Set([
   'organization_memberships',
   'institution_profiles',
   'member_profiles',
-  'audit_logs'
+  'audit_logs',
+  'finance_accounts',
+  'finance_categories',
+  'finance_transactions',
+  'finance_settings',
+  'finance_periods',
+  'inventory_items',
+  'inventory_stocktakes',
+  'inventory_stocktake_lines',
+  'inventory_movements',
+  'print_templates'
 ]);
 
 // Tabel berskop yang organisasinya masih bisa ditelusuri lewat `unit_id` saat
@@ -136,6 +159,70 @@ const TABLE_COLUMNS = {
     'id', 'unit_id', 'organization_id', 'actor_user_id', 'action', 'target_type',
     'target_id', 'diff_json', 'ip_address', 'created_at'
   ],
+  // Modul keuangan & inventaris (migrasi 0019–0021). `locked_period_id`
+  // ditambahkan migrasi 0020 lewat ALTER TABLE — ikut terkirim oleh `SELECT *`,
+  // jadi wajib ada di allowlist. Setiap tabel punya organization_id NOT NULL
+  // dan masuk SCOPED_TABLES: file backup satu organisasi tidak boleh membawa
+  // buku kas atau stok lembaga lain. Urutan: induk (akun/kategori) dulu,
+  // transaksi/movement kemudian. `inventory_stocktakes` sebelum `inventory_stocktake_lines`
+  // supaya kunci asing baris terpenuhi saat impor.
+  finance_accounts: [
+    'id', 'organization_id', 'unit_id', 'code', 'name', 'account_type',
+    'fund_restriction', 'fund_purpose', 'bank_name', 'account_number',
+    'opening_balance', 'is_active', 'created_by_user_id', 'created_at', 'updated_at'
+  ],
+  finance_categories: [
+    'id', 'organization_id', 'code', 'name', 'direction', 'parent_id',
+    'is_active', 'created_at'
+  ],
+  finance_transactions: [
+    'id', 'organization_id', 'unit_id', 'account_id', 'category_id', 'direction',
+    'amount', 'occurred_on', 'description', 'counterparty', 'transfer_group_id',
+    'transfer_peer_id', 'restriction_purpose', 'reverses_id', 'status',
+    'approval_mode', 'created_by_user_id', 'approved_by_user_id', 'approved_at',
+    'voided_by_user_id', 'voided_at', 'void_reason', 'client_key', 'locked_period_id',
+    'created_at', 'updated_at'
+  ],
+  finance_settings: [
+    'organization_id', 'approval_mode', 'strict_threshold',
+    'require_separate_approver', 'period_close_mode', 'updated_by_user_id', 'updated_at'
+  ],
+  finance_periods: [
+    'id', 'organization_id', 'account_id', 'period_start', 'period_end',
+    'period_kind', 'status', 'currency', 'opening_balance', 'total_in',
+    'total_out', 'closing_balance', 'counted_rows', 'closed_by', 'closed_at',
+    'reopened_by', 'reopened_at', 'reopen_reason', 'reopen_count', 'created_by',
+    'created_at'
+  ],
+  inventory_items: [
+    'id', 'organization_id', 'unit_id', 'sku', 'name', 'category', 'kind',
+    'is_restricted', 'uom', 'min_stock', 'is_active', 'created_at', 'updated_at'
+  ],
+  inventory_stocktakes: [
+    'id', 'organization_id', 'unit_id', 'location_id', 'stocktake_no',
+    'period_label', 'started_at', 'completed_at', 'status', 'performed_by',
+    'approved_by', 'total_items', 'total_difference', 'notes', 'mode', 'scheduled_for', 'created_at', 'updated_at'
+  ],
+  inventory_stocktake_lines: [
+    'id', 'stocktake_id', 'organization_id', 'item_id', 'recorded_qty',
+    'physical_qty', 'difference', 'reason', 'created_at'
+  ],
+  print_templates: [
+    'id', 'organization_id', 'document_type', 'name', 'paper_size', 'orientation',
+    'header_title', 'header_subtitle', 'footer_text', 'logo_file_id',
+    'signer_1_label', 'signer_1_name', 'signer_2_label', 'signer_2_name',
+    'signer_3_label', 'signer_3_name', 'is_default', 'created_at', 'updated_at'
+  ],
+  inventory_movements: [
+    'id', 'organization_id', 'item_id', 'unit_id', 'location_id', 'movement_type',
+    'quantity', 'occurred_on', 'counterparty', 'receipt_no', 'transfer_group_id',
+    'stocktake_id', 'note', 'status', 'approval_mode', 'created_by_user_id',
+    'approved_by_user_id', 'approved_at', 'voided_by_user_id', 'voided_at',
+    'void_reason', 'client_key', 'created_at', 'updated_at'
+  ],
+  // Data anak TIDAK PERNAH ikut file backup: `students`, `student_guardians`,
+  // `class_*`, `attendance_records`, `assessments*` (migrasi 0030) sengaja
+  // tidak didaftarkan di EXPORT_TABLES (white-paper §4: perlindungan data anak).
   schema_migrations: ['file_name', 'applied_at']
 };
 
