@@ -386,4 +386,428 @@ describe('Security: rute inventaris memeriksa izin unit', () => {
     assert.equal(selesai.status, 400, JSON.stringify(selesai.data));
     assert.equal(selesai.data.success, false);
   });
+
+  /* ================================================== rute DETAIL (matriks) */
+  /*
+   * Tiga rute detail — `GET /items/:id`, `GET /stocktakes/:id`,
+   * `POST /stocktakes/:id/complete` — punya satu urutan yang sama dan diuji
+   * bersama di sini:
+   *
+   *   1. baris sumber daya diambil lebih dulu;
+   *   2. tidak ada → 404;
+   *   3. konteks tenant diturunkan dari PEMILIK baris, bukan dari parameter
+   *      klien;
+   *   4. penjaga izin dinilai pada unit pemilik;
+   *   5. baru 409 bila klien mengirim konteks yang bertentangan — SESUDAH izin
+   *      lolos, jadi penanya tanpa hak tidak pernah sampai ke 409.
+   *
+   * Konsekuensi yang diuji di sini: penanya yang bukan anggota unit pemilik
+   * jatuh di `NO_CONTEXT`, dan rute detail menerjemahkannya menjadi 404 —
+   * bukan 403 — supaya keberadaan id tidak bisa ditebak. Yang diperiksa karena
+   * itu bukan «status yang saya harapkan», melainkan: bukan sukses, tanpa
+   * kebocoran, dan tanpa perubahan data.
+   */
+
+  /**
+   * Sidik jari keadaan inventaris: stok tercatat, kepala opname, dan barisnya.
+   *
+   * Dipakai untuk membuktikan bahwa permintaan yang DITOLAK tidak mengubah
+   * apa pun. Stok sengaja dihitung dari movement APPROVED — sumber yang sama
+   * dengan yang dibaca `currentStock()` — bukan dari kolom yang bisa di-cache.
+   */
+  function potret(orgId, itemId, stocktakeId) {
+    const mov = db.prepare(`
+      SELECT COUNT(*) AS baris, COALESCE(SUM(quantity), 0) AS total
+        FROM inventory_movements
+       WHERE organization_id = ? AND item_id = ? AND status = 'APPROVED'
+    `).bind(orgId, itemId).first();
+    const kepala = db.prepare(`
+      SELECT status, completed_at, approved_by, total_difference
+        FROM inventory_stocktakes WHERE id = ? AND organization_id = ?
+    `).bind(stocktakeId, orgId).first();
+    const baris = db.prepare(`
+      SELECT COUNT(*) AS total, COALESCE(SUM(physical_qty), 0) AS fisik
+        FROM inventory_stocktake_lines WHERE stocktake_id = ?
+    `).bind(stocktakeId).first();
+    // `kepala` boleh null: uji rute BARANG tidak menyertakan opname, dan
+    // potretnya tetap sah sebagai pembanding "sebelum vs sesudah" — yang
+    // dibandingkan adalah ketiadaan yang sama, bukan nilai yang dilewati.
+    return {
+      movements: Number(mov.baris),
+      totalQty: Number(mov.total),
+      status: kepala ? kepala.status : null,
+      completedAt: kepala ? kepala.completed_at : null,
+      approvedBy: kepala ? kepala.approved_by : null,
+      totalDifference: kepala ? Number(kepala.total_difference) : null,
+      lines: Number(baris.total),
+      physicalQty: Number(baris.fisik)
+    };
+  }
+
+  /**
+   * Unit KEDUA di dalam organisasi yang sama, diisi langsung ke database.
+   *
+   * Sengaja tidak lewat `POST /api/units`: endpoint itu tidak sedang diuji di
+   * sini, jadi kegagalannya tidak boleh menyamar menjadi hasil uji otorisasi.
+   * Yang penting hanya bentuk akhirnya — unit 2 berisi barang dan opname DRAFT
+   * yang nyata, dan BENDAHARA **bukan** anggotanya.
+   */
+  function unitKedua({ orgId, code, pemilikUserId }) {
+    const slug = code.toLowerCase();
+    const unit2Id = `unit2_${slug}`;
+    const item2Id = `itm2_${slug}`;
+    const stocktake2Id = `stk2_${slug}`;
+
+    db.prepare(`
+      INSERT INTO organization_units (id, organization_id, code, name, institution_type)
+      VALUES (?, ?, ?, ?, 'MUSHOLA')
+    `).bind(unit2Id, orgId, `UNIT2-${code}`, `Unit Kedua ${code}`).run();
+
+    db.prepare(`
+      INSERT INTO inventory_items (id, organization_id, unit_id, sku, name, uom)
+      VALUES (?, ?, ?, 'GENSET', 'Genset Cadangan', 'unit')
+    `).bind(item2Id, orgId, unit2Id).run();
+    stokAwal(orgId, item2Id, pemilikUserId, 10);
+
+    db.prepare(`
+      INSERT INTO inventory_stocktakes (
+        id, organization_id, unit_id, stocktake_no, period_label,
+        status, performed_by
+      ) VALUES (?, ?, ?, ?, 'Maret 2026', 'DRAFT', ?)
+    `).bind(stocktake2Id, orgId, unit2Id, `STK2-${code}`, pemilikUserId).run();
+
+    // recorded 10 → fisik 7: selisih -3 wajib beralasan (CHECK di skema).
+    db.prepare(`
+      INSERT INTO inventory_stocktake_lines (
+        id, stocktake_id, organization_id, item_id,
+        recorded_qty, physical_qty, difference, reason
+      ) VALUES (?, ?, ?, ?, 10, 7, -3, 'rusak saat dipindahkan')
+    `).bind(`stkl2_${slug}`, stocktake2Id, orgId, item2Id).run();
+
+    return { unit2Id, item2Id, stocktake2Id };
+  }
+
+  /** `dunia()` + unit kedua di organisasi yang sama. */
+  async function duniaDuaUnit(code) {
+    const dasar = await dunia(code);
+    const kedua = unitKedua({
+      orgId: dasar.orgId,
+      code,
+      pemilikUserId: dasar.pemilik.userId
+    });
+
+    // Prasyarat kasus lintas unit: BENDAHARA memang TIDAK punya keanggotaan
+    // di unit kedua. Kalau fixture ini berubah, seluruh matriks di bawah
+    // kehilangan maknanya — jadi diperiksa, bukan diasumsikan.
+    const anggota = db.prepare(
+      'SELECT COUNT(*) AS total FROM memberships WHERE user_id = ? AND unit_id = ?'
+    ).bind(dasar.bendahara.userId, kedua.unit2Id).first();
+    assert.equal(Number(anggota.total), 0, 'BENDAHARA tidak boleh anggota unit kedua');
+
+    return { ...dasar, ...kedua };
+  }
+
+  /** Opname DRAFT di unit utama, dibuat lewat rute oleh BENDAHARA. */
+  async function opnameDraft({ token, orgId, unitId }) {
+    const res = await apiCall('/api/inventory/stocktakes', {
+      method: 'POST',
+      token,
+      body: { organizationId: orgId, unitId }
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    return res.data.data.id;
+  }
+
+  /** Jawaban penolakan tidak boleh membawa isi sumber dayanya. */
+  function tidakMembocorkan(res, rahasia) {
+    assert.equal(res.data.success, false, 'penolakan tidak boleh sukses');
+    assert.equal(res.data.data, undefined, 'penolakan tidak boleh membawa data');
+    const teks = JSON.stringify(res.data);
+    for (const kata of rahasia) {
+      assert.ok(!teks.includes(kata), `jawaban membocorkan «${kata}»: ${teks}`);
+    }
+  }
+
+  /* ------------------------------------------------- detail barang */
+
+  it('barang: anggota unit membaca tanpa parameter konteks', async () => {
+    const { bendahara, orgId, unitId, itemId } = await dunia('ORG_K1');
+
+    // Tanpa `organization_id`/`unit_id` sama sekali: konteks dari sesi.
+    const res = await apiCall(`/api/inventory/items/${itemId}`, { token: bendahara.token });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.equal(res.data.data.id, itemId);
+    assert.equal(res.data.data.unitId, unitId);
+    assert.equal(res.data.data.organizationId, orgId);
+    assert.equal(res.data.data.stockQty, 100);
+  });
+
+  it('barang: organisasi lain dijawab 404 tanpa membocorkan barang', async () => {
+    const a = await dunia('ORG_K2');
+    const b = await dunia('ORG_K3');
+
+    const res = await apiCall(`/api/inventory/items/${a.itemId}`, { token: b.bendahara.token });
+    assert.equal(res.status, 404, JSON.stringify(res.data));
+    tidakMembocorkan(res, ['Beras', a.itemId, a.orgId, a.unitId]);
+  });
+
+  it('barang: unit lain dalam organisasi yang sama ditolak tanpa membocorkan barang', async () => {
+    const { bendahara, orgId, item2Id, unit2Id } = await duniaDuaUnit('ORG_K4');
+
+    // BENDAHARA anggota unit 1; barang ini hidup di unit 2 organisasi yang
+    // SAMA. Izinnya dinilai di unit pemilik barang (unit 2), tempat ia tidak
+    // punya keanggotaan → `NO_CONTEXT` → 404 menurut kebijakan rute detail.
+    const res = await apiCall(`/api/inventory/items/${item2Id}`, { token: bendahara.token });
+    assert.equal(res.status, 404, JSON.stringify(res.data));
+    assert.ok(res.status >= 400, 'lintas unit tidak boleh sukses');
+    tidakMembocorkan(res, ['Genset', item2Id, unit2Id, orgId]);
+  });
+
+  it('barang: konteks klien yang bertentangan dijawab 409 setelah izin lolos', async () => {
+    const { ketua, orgId, unitId, itemId } = await dunia('ORG_K5');
+    const lain = await dunia('ORG_K6');
+
+    const sebelum = potret(orgId, itemId, `stk_tidak_ada_${itemId}`);
+
+    // KETUA memegang `inventory:view` di unit pemilik, jadi penjaga lolos —
+    // dan barulah parameter klien yang menyebut unit lain dijawab 409.
+    const salahUnit = await apiCall(
+      `/api/inventory/items/${itemId}?organization_id=${orgId}&unit_id=${lain.unitId}`,
+      { token: ketua.token }
+    );
+    assert.equal(salahUnit.status, 409, JSON.stringify(salahUnit.data));
+    tidakMembocorkan(salahUnit, ['Beras']);
+
+    const salahOrg = await apiCall(
+      `/api/inventory/items/${itemId}?organization_id=${lain.orgId}`,
+      { token: ketua.token }
+    );
+    assert.equal(salahOrg.status, 409, JSON.stringify(salahOrg.data));
+
+    // Konteks yang SAMA dengan pemilik tetap dilayani: 409 hanya untuk
+    // pertentangan, bukan untuk semua parameter.
+    const cocok = await apiCall(
+      `/api/inventory/items/${itemId}?organization_id=${orgId}&unit_id=${unitId}`,
+      { token: ketua.token }
+    );
+    assert.equal(cocok.status, 200, JSON.stringify(cocok.data));
+
+    assert.deepEqual(potret(orgId, itemId, `stk_tidak_ada_${itemId}`), sebelum);
+  });
+
+  it('barang: id yang tidak ada dijawab 404 yang sama untuk semua penanya', async () => {
+    const { bendahara, orgId } = await dunia('ORG_K7');
+
+    const hilang = await apiCall('/api/inventory/items/itm_tidak_ada', { token: bendahara.token });
+    assert.equal(hilang.status, 404);
+    tidakMembocorkan(hilang, [orgId]);
+    assert.match(hilang.data.error, /tidak ditemukan/i);
+  });
+
+  it('barang: tanpa sesi dijawab 401', async () => {
+    const { itemId } = await dunia('ORG_K8');
+    const res = await apiCall(`/api/inventory/items/${itemId}`);
+    assert.equal(res.status, 401);
+    assert.equal(res.data.success, false);
+  });
+
+  /* ------------------------------------------------ detail opname */
+
+  it('opname: anggota unit membaca tanpa parameter konteks', async () => {
+    const { bendahara, orgId, unitId } = await dunia('ORG_L1');
+    const stocktakeId = await opnameDraft({ token: bendahara.token, orgId, unitId });
+
+    const res = await apiCall(`/api/inventory/stocktakes/${stocktakeId}`, { token: bendahara.token });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.equal(res.data.data.id, stocktakeId);
+    assert.equal(res.data.data.status, 'DRAFT');
+    assert.equal(res.data.data.unitId, unitId);
+  });
+
+  it('opname: organisasi lain dijawab 404 tanpa membocorkan opname', async () => {
+    const a = await dunia('ORG_L2');
+    const b = await dunia('ORG_L3');
+    const stocktakeId = await opnameDraft({ token: a.bendahara.token, orgId: a.orgId, unitId: a.unitId });
+
+    const res = await apiCall(`/api/inventory/stocktakes/${stocktakeId}`, { token: b.bendahara.token });
+    assert.equal(res.status, 404, JSON.stringify(res.data));
+    tidakMembocorkan(res, [stocktakeId, a.orgId, a.unitId]);
+  });
+
+  it('opname: unit lain dalam organisasi yang sama ditolak tanpa membocorkan opname', async () => {
+    const { bendahara, orgId, stocktake2Id, unit2Id } = await duniaDuaUnit('ORG_L4');
+
+    const res = await apiCall(`/api/inventory/stocktakes/${stocktake2Id}`, { token: bendahara.token });
+    assert.equal(res.status, 404, JSON.stringify(res.data));
+    assert.ok(res.status >= 400, 'lintas unit tidak boleh sukses');
+    tidakMembocorkan(res, [stocktake2Id, unit2Id, orgId]);
+  });
+
+  it('opname: konteks klien yang bertentangan dijawab 409, data tidak berubah', async () => {
+    const { ketua, orgId, unitId } = await dunia('ORG_L5');
+    const lain = await dunia('ORG_L6');
+    const stocktakeId = await opnameDraft({ token: ketua.token, orgId, unitId });
+
+    const sebelum = potret(orgId, 'itm_tidak_ada', stocktakeId);
+
+    const res = await apiCall(
+      `/api/inventory/stocktakes/${stocktakeId}?organization_id=${lain.orgId}`,
+      { token: ketua.token }
+    );
+    assert.equal(res.status, 409, JSON.stringify(res.data));
+    tidakMembocorkan(res, [stocktakeId]);
+
+    assert.deepEqual(potret(orgId, 'itm_tidak_ada', stocktakeId), sebelum);
+  });
+
+  it('opname: id yang tidak ada dan tanpa sesi dijawab 404/401', async () => {
+    const { bendahara } = await dunia('ORG_L7');
+
+    const hilang = await apiCall('/api/inventory/stocktakes/stk_tidak_ada', { token: bendahara.token });
+    assert.equal(hilang.status, 404);
+    assert.match(hilang.data.error, /tidak ditemukan/i);
+
+    const tanpaSesi = await apiCall('/api/inventory/stocktakes/stk_tidak_ada');
+    assert.equal(tanpaSesi.status, 401);
+  });
+
+  /* ---------------------------------------------- menyelesaikan opname */
+
+  it('complete: BENDAHARA ditolak 403 dan tidak mengubah opname maupun stok', async () => {
+    const { bendahara, orgId, unitId, itemId } = await dunia('ORG_M1');
+    const stocktakeId = await opnameDraft({ token: bendahara.token, orgId, unitId });
+
+    // Satu baris dengan selisih, supaya bila penjaga bocor, mutasinya terlihat
+    // di potret: status, movement ADJUSTMENT, dan total selisih.
+    await apiCall(`/api/inventory/stocktakes/${stocktakeId}/lines`, {
+      method: 'POST',
+      token: bendahara.token,
+      body: { organizationId: orgId, unitId, itemId, physicalQty: 90, reason: 'sepuluh karung rusak' }
+    });
+
+    const sebelum = potret(orgId, itemId, stocktakeId);
+
+    const res = await apiCall(`/api/inventory/stocktakes/${stocktakeId}/complete`, {
+      method: 'POST',
+      token: bendahara.token,
+      body: {}
+    });
+    assert.equal(res.status, 403, JSON.stringify(res.data));
+    assert.match(res.data.error, /izin/i);
+
+    // Yang menghitung tidak boleh mengesahkan angkanya sendiri: tidak ada
+    // status COMPLETED, tidak ada movement ADJUSTMENT, baris tetap satu.
+    assert.deepEqual(potret(orgId, itemId, stocktakeId), sebelum);
+    assert.equal(sebelum.status, 'DRAFT');
+    assert.equal(sebelum.movements, 1, 'hanya movement RECEIPT awal');
+  });
+
+  it('complete: konteks klien yang bertentangan dijawab 409 tanpa mutasi', async () => {
+    const { ketua, orgId, unitId, itemId, unit2Id } = await duniaDuaUnit('ORG_M2');
+    const stocktakeId = await opnameDraft({ token: ketua.token, orgId, unitId });
+    await apiCall(`/api/inventory/stocktakes/${stocktakeId}/lines`, {
+      method: 'POST',
+      token: ketua.token,
+      body: { organizationId: orgId, unitId, itemId, physicalQty: 100 }
+    });
+
+    const sebelum = potret(orgId, itemId, stocktakeId);
+
+    // KETUA memegang `inventory:stocktake:approve` di unit pemilik, jadi
+    // penjaga lolos; permintaan baru ditolak karena klien mengaku berkonteks
+    // unit lain.
+    const res = await apiCall(`/api/inventory/stocktakes/${stocktakeId}/complete`, {
+      method: 'POST',
+      token: ketua.token,
+      body: { organizationId: orgId, unitId: unit2Id }
+    });
+    assert.equal(res.status, 409, JSON.stringify(res.data));
+    assert.deepEqual(potret(orgId, itemId, stocktakeId), sebelum);
+    assert.equal(sebelum.status, 'DRAFT');
+  });
+
+  it('complete: lintas unit dan organisasi lain ditolak tanpa mutasi', async () => {
+    const a = await duniaDuaUnit('ORG_M3');
+    const b = await dunia('ORG_M4');
+
+    const sebelum = potret(a.orgId, a.item2Id, a.stocktake2Id);
+
+    // Opname yang hidup di unit 2, dikirim BENDAHARA unit 1 (organisasi sama).
+    const lintasUnit = await apiCall(`/api/inventory/stocktakes/${a.stocktake2Id}/complete`, {
+      method: 'POST',
+      token: a.bendahara.token,
+      body: {}
+    });
+    assert.equal(lintasUnit.status, 404, JSON.stringify(lintasUnit.data));
+    assert.ok(lintasUnit.status >= 400);
+    tidakMembocorkan(lintasUnit, [a.stocktake2Id, a.unit2Id]);
+
+    // Opname lain organisasi, dikirim KETUA yang berwenang di organisasinya
+    // sendiri — wewenang di tempat lain tidak ikut terbawa.
+    const lintasOrg = await apiCall(`/api/inventory/stocktakes/${a.stocktake2Id}/complete`, {
+      method: 'POST',
+      token: b.ketua.token,
+      body: {}
+    });
+    assert.equal(lintasOrg.status, 404, JSON.stringify(lintasOrg.data));
+    tidakMembocorkan(lintasOrg, [a.stocktake2Id, a.unit2Id]);
+
+    const tanpaSesi = await apiCall(`/api/inventory/stocktakes/${a.stocktake2Id}/complete`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(tanpaSesi.status, 401);
+
+    assert.deepEqual(potret(a.orgId, a.item2Id, a.stocktake2Id), sebelum);
+    assert.equal(sebelum.status, 'DRAFT');
+  });
+
+  it('complete: KETUA dan OWNER yang berwenang berhasil; stok menyesuaikan', async () => {
+    // KETUA menyelesaikan.
+    const a = await dunia('ORG_M5');
+    const stkA = await opnameDraft({ token: a.bendahara.token, orgId: a.orgId, unitId: a.unitId });
+    await apiCall(`/api/inventory/stocktakes/${stkA}/lines`, {
+      method: 'POST',
+      token: a.bendahara.token,
+      body: { organizationId: a.orgId, unitId: a.unitId, itemId: a.itemId, physicalQty: 95, reason: 'lima karung susut' }
+    });
+
+    const olehKetua = await apiCall(`/api/inventory/stocktakes/${stkA}/complete`, {
+      method: 'POST',
+      token: a.ketua.token,
+      body: { organizationId: a.orgId, unitId: a.unitId }
+    });
+    assert.equal(olehKetua.status, 200, JSON.stringify(olehKetua.data));
+    assert.equal(olehKetua.data.data.status, 'COMPLETED');
+    assert.equal(olehKetua.data.data.approvedBy, a.ketua.userId);
+
+    const setelahKetua = potret(a.orgId, a.itemId, stkA);
+    assert.equal(setelahKetua.status, 'COMPLETED');
+    assert.equal(setelahKetua.totalDifference, -5);
+    assert.equal(setelahKetua.movements, 2, 'RECEIPT awal + satu ADJUSTMENT');
+
+    // OWNER menyelesaikan pada organisasi lain: peran lain, jalur sama.
+    const b = await dunia('ORG_M6');
+    const stkB = await opnameDraft({ token: b.bendahara.token, orgId: b.orgId, unitId: b.unitId });
+    await apiCall(`/api/inventory/stocktakes/${stkB}/lines`, {
+      method: 'POST',
+      token: b.bendahara.token,
+      body: { organizationId: b.orgId, unitId: b.unitId, itemId: b.itemId, physicalQty: 100 }
+    });
+
+    const olehOwner = await apiCall(`/api/inventory/stocktakes/${stkB}/complete`, {
+      method: 'POST',
+      token: b.pemilik.token,
+      body: {}
+    });
+    assert.equal(olehOwner.status, 200, JSON.stringify(olehOwner.data));
+    assert.equal(olehOwner.data.data.status, 'COMPLETED');
+    assert.equal(olehOwner.data.data.approvedBy, b.pemilik.userId);
+
+    // Selisih nol: tidak ada movement baru, hanya tanda «sudah dihitung».
+    const setelahOwner = potret(b.orgId, b.itemId, stkB);
+    assert.equal(setelahOwner.status, 'COMPLETED');
+    assert.equal(setelahOwner.totalDifference, 0);
+    assert.equal(setelahOwner.movements, 1, 'selisih nol tidak membuat ADJUSTMENT');
+  });
 });
