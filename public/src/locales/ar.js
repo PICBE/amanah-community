@@ -354,7 +354,7 @@
     'institution.PESANTREN': 'معهد داخلي (بيسنترين)',
     'institution.COMMUNITY': 'مجتمع السكان',
     'institution.RT_RW': 'وحدة الجيرة (RT / RW)',
-    'institution.SOCIAL_ORGANIZATION': 'منظمة اجتماعية',
+    'institution.SOCIAL_ORGANIZATION': 'منظمات اجتماعية وإنسانية وكوارث وأخرى',
     'institution.OTHER': 'أخرى',
 
     /* ---------- رسائل الحالة والأخطاء ---------- */

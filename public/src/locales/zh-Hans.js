@@ -354,7 +354,7 @@
     'institution.PESANTREN': '寄宿学校（Pesantren）',
     'institution.COMMUNITY': '居民社区',
     'institution.RT_RW': '社区邻里单位（RT / RW）',
-    'institution.SOCIAL_ORGANIZATION': '社会组织',
+    'institution.SOCIAL_ORGANIZATION': '社会、人道、灾害及其他组织',
     'institution.OTHER': '其他',
 
     /* ---------- 状态与错误消息 ---------- */

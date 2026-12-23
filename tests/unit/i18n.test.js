@@ -125,6 +125,40 @@ describe('i18n Amanah Community', () => {
     assert.deepEqual(problems, []);
   });
 
+  it('menawarkan seluruh jenis lembaga yang diizinkan skema di formulir unit', () => {
+    // Sumber kebenaran daftar kode ada di tiga tempat yang tidak boleh berbeda:
+    //  1. CHECK (institution_type IN (...)) di migrations/0001_sprint1_foundation.sql
+    //     → kalau sebuah <option> tidak ada di sana, server menolak dengan 500
+    //       (pelanggaran CHECK), bukan 400 yang jujur;
+    //  2. <select id="unit-type"> di public/index.html;
+    //  3. kamus `institution.<KODE>` di keempat bahasa.
+    const sql = fs.readFileSync(
+      path.join(ROOT, 'migrations', '0001_sprint1_foundation.sql'),
+      'utf8'
+    );
+    const cek = sql.match(/CHECK \(institution_type IN \(([\s\S]*?)\)\)/);
+    assert.ok(cek, 'CHECK institution_type ditemukan di migrasi 0001');
+    const diSkema = new Set([...cek[1].matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]));
+
+    const html = readPublic('index.html');
+    const pilihan = html.match(/<select id="unit-type"[\s\S]*?<\/select>/);
+    assert.ok(pilihan, '<select id="unit-type"> ada');
+    const diFormulir = [...pilihan[0].matchAll(/<option value="([A-Z_]+)"/g)].map((m) => m[1]);
+
+    const tidakBerskema = diFormulir.filter((kode) => !diSkema.has(kode));
+    assert.deepEqual(tidakBerskema, [], 'setiap opsi formulir ada di CHECK skema');
+
+    const { i18n } = loadI18n();
+    const tanpaLabel = [];
+    for (const lang of LANGS) {
+      i18n.setLanguage(lang);
+      for (const kode of diFormulir) {
+        if (!i18n.has('institution.' + kode)) tanpaLabel.push(lang + ':institution.' + kode);
+      }
+    }
+    assert.deepEqual(tanpaLabel, [], 'setiap opsi formulir punya label di keempat bahasa');
+  });
+
   it('mengisi parameter dan tidak pernah menulis "undefined"', () => {
     const { i18n } = loadI18n();
     i18n.setLanguage('id');

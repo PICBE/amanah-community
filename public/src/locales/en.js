@@ -354,7 +354,7 @@
     'institution.PESANTREN': 'Boarding school (Pesantren)',
     'institution.COMMUNITY': 'Residents\' community',
     'institution.RT_RW': 'Neighbourhood unit (RT / RW)',
-    'institution.SOCIAL_ORGANIZATION': 'Social organisation',
+    'institution.SOCIAL_ORGANIZATION': 'Social, humanitarian, disaster and other organisations',
     'institution.OTHER': 'Other',
 
     /* ---------- Status & error messages ---------- */

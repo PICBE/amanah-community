@@ -19,7 +19,7 @@ Modul i18n ada di `public/src/i18n.js`, kamus di `public/src/locales/`. Empat ba
 
 ## Verifikasi
 
-Per 2026-12-18, `npm test` menjalankan 103 tes dan semuanya lulus. Tes i18n di `tests/unit/i18n.test.js` memeriksa:
+Per 2026-12-24, `npm test` menjalankan 383 tes di commit `76a8a85` (`feat/finance-module`) dan semuanya lulus; di `main` (`a560069`) angkanya 290. Tes i18n di `tests/unit/i18n.test.js` memeriksa:
 
 1. Keempat kamus terdaftar dan dapat dipakai.
 2. Setiap bahasa punya semua kunci yang dipakai `public/index.html` dan `public/src/app.js`.

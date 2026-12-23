@@ -36,7 +36,7 @@ Fitur berikut ada di kode dan tercakup oleh tes otomatis:
 
 ## Apa yang tidak ada (jangan diklaim)
 
-Fitur keuangan/kas, inventaris, dan wakaf **belum ada**. Itu rencana, bukan fitur. Belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi. Aplikasi **belum** dapat diakses di `https://app.amanah-community.com/` — subdomain itu masih rencana.
+Fitur keuangan/kas, inventaris, dan wakaf **belum ada di produksi**. Keuangan dan inventaris **ada di kode** (`src/modules/finance/`, `src/modules/inventory/`, rute `/api/finance/*` dan `/api/inventory/*`), tetapi belum pernah dideploy dan belum dipakai lembaga mana pun; wakaf hanya tercatat sebagai bagian inventaris, bukan modul tersendiri. Tingkatan sasaran **organisasi sosial, kemanusiaan, dan kebencanaan** juga baru rencana — belum ada modul logistik, relawan, atau data penerima bantuan; lihat [`docs/roadmap.md`](docs/roadmap.md). Belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi. Aplikasi **belum** dapat diakses di `https://app.amanah-community.com/` — subdomain itu masih rencana.
 
 ## Arsitektur
 
@@ -74,7 +74,7 @@ Basis data lokal dibuat dan dimigrasikan otomatis oleh dev server.
 ## Tes
 
 ```bash
-npm test           # tes unit + integrasi: 103 tes, semuanya lulus per 2026-12-18
+npm test           # tes unit + integrasi: 383 tes, semuanya lulus di commit 76a8a85 (di main a560069 = 290)
 ```
 
 Tes E2E berjalan di atas dev server yang sedang hidup:
@@ -103,6 +103,9 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 
 ## Dokumentasi
 
+- [`docs/roadmap.md`](docs/roadmap.md) — urutan kerja, status berbukti per tahap, matriks selesai/parsial/terhambat/belum, posisi sponsor dan Exa, dan aturan koordinasi antar-agen. **Rencana, bukan janji waktu.**
+- [`docs/sponsor-rencana.md`](docs/sponsor-rencana.md) — rancangan sponsor opsional: slot penempatan, label, periode tayang, validasi URL/HTML, batas privasi, dan delapan keputusan pemilik yang belum diambil. **Rancangan; nol kode.**
+- [`docs/handoff-roadmap-dan-sponsor.md`](docs/handoff-roadmap-dan-sponsor.md) — serah terima putaran roadmap/kategori organisasi/sponsor, beserta keadaan pohon kerja yang terukur
 - [`docs/identitas-proyek.md`](docs/identitas-proyek.md) — teks identitas resmi dalam empat bahasa
 - [`docs/dukungan-bahasa.md`](docs/dukungan-bahasa.md) — cara kerja i18n dan cara memverifikasinya
 - [`docs/BANTUAN-DAN-LAPORAN.md`](docs/BANTUAN-DAN-LAPORAN.md) — modul Bantuan & Masukan: alur laporan, status, nomor laporan `AC-<tahun>-<nnnn>`, dan kode error
@@ -119,6 +122,7 @@ Deploy belum pernah dilakukan untuk proyek ini. Rencana domain, subdomain, HTTPS
 - [`docs/security/lupa-password.md`](docs/security/lupa-password.md) — rancangan pemulihan kata sandi yang **belum** dibuat, beserta prasyaratnya
 - [`docs/security/pembatas-percobaan-login.md`](docs/security/pembatas-percobaan-login.md) — pembatas percobaan login: batas, jeda bertingkat, dua kunci (identifier + IP), dan apa yang sengaja tidak dilakukan
 - [`docs/oss/claude-for-oss.md`](docs/oss/claude-for-oss.md) — bahan pendaftaran program, terverifikasi
+- [`docs/pendaftaran/claude-for-oss.md`](docs/pendaftaran/claude-for-oss.md) — draf jawaban formulir dan daftar periksa sebelum mengirim
 - [`docs/decisions/0001-arsitektur-dan-stack.md`](docs/decisions/0001-arsitektur-dan-stack.md) — ADR arsitektur
 - [`docs/decisions/0002-peran-organisasi.md`](docs/decisions/0002-peran-organisasi.md) — ADR peran tingkat organisasi (`organization_memberships`), **masih usulan**; aturan backfill dan `PRAGMA foreign_keys` belum diputuskan
 
