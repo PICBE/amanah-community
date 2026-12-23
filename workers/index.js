@@ -10,6 +10,7 @@ import { SupportReportService } from '../src/modules/support/supportReportServic
 import { PlatformStaffService, PLATFORM_ROLE_CODES } from '../src/modules/platform/platformStaffService.js';
 import { FinanceService } from '../src/modules/finance/financeService.js';
 import { InventoryService } from '../src/modules/inventory/inventoryService.js';
+import { EducationService } from '../src/modules/education/educationService.js';
 // Hanya untuk ID kejadian pada galat tak terduga (tidak ada data pengguna).
 import { generateId } from '../src/core/crypto.js';
 import { vapidPublicKeyFromEnv } from '../src/modules/notifications/webpush.js';
@@ -160,6 +161,9 @@ async function handleApiRequest(request, env, url, ctx) {
   // layanan ini TIDAK memeriksa izin — setiap rute `/api/inventory/*` wajib
   // memeriksa izin unit lebih dulu (lihat penjaga di bawah).
   const inventoryService = new InventoryService(db);
+  // Pendidikan: BACA SAJA (daftar santri + daftar kelas). Seperti layanan lain,
+  // `EducationService` tidak memeriksa izin; penjaganya ada di rute.
+  const educationService = new EducationService(db);
 
   // CORS & Security Headers
   const baseHeaders = {
@@ -2372,6 +2376,122 @@ async function handleApiRequest(request, env, url, ctx) {
           approvedBy: session.user.id
         });
         return jsonResponse({ success: true, data: stocktake }, 200, baseHeaders);
+      }
+    }
+
+    /* ======================================================== pendidikan */
+    /**
+     * BACA SAJA: daftar santri dan daftar kelas per unit.
+     *
+     * Perbedaan yang disengaja dibanding `financeGuard`/`inventoryGuard`: di
+     * sana unit yang tidak disebut akan diisi `resolveContext()` dengan unit
+     * pertama pengguna. Untuk daftar santri itu berbahaya — "unit pertama"
+     * bukan pilihan pengguna, dan data pendidikan adalah data pribadi anak.
+     * Karena itu di sini unit SELALU ditentukan lebih dulu dan `resolveContext`
+     * hanya dipanggil dengan `unitId` yang eksplisit:
+     *
+     *   - `?unit_id=` disebut  -> dipakai, lalu disahkan `resolveContext()`;
+     *   - tidak disebut, pengguna punya TEPAT satu unit -> unit itu;
+     *   - tidak disebut, pengguna punya lebih dari satu unit -> 400 (pilih
+     *     sendiri, jangan ditebak);
+     *   - tidak disebut, pengguna tidak punya unit -> 403.
+     *
+     * `unit_id` hanya dibaca dari query string. Body dan header tidak pernah
+     * menjadi sumber konteks (§3 doktrin otorisasi proyek ini).
+     */
+    if (url.pathname.startsWith('/api/education/')) {
+      if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
+
+      const educationGuard = async ({ permission }) => {
+        const tolak = (pesan, status) => ({
+          ok: false,
+          response: jsonResponse({ success: false, error: pesan }, status, baseHeaders)
+        });
+
+        // `?unit_id=` satu-satunya sumber unit dari klien.
+        const unitParam = url.searchParams.get('unit_id') || url.searchParams.get('unitId') || null;
+        const orgParam = url.searchParams.get('organization_id') || url.searchParams.get('organizationId') || null;
+
+        // Daftar unit/organisasi yang SAH berasal dari rbacService, bukan SQL
+        // baru di berkas ini: aturan keanggotaan hanya boleh hidup di satu tempat.
+        const organizations = await rbacService.listUserOrganizations(session.user.id);
+        if (!organizations || organizations.length === 0) {
+          return tolak('Anda belum terhubung ke organisasi mana pun', 403);
+        }
+
+        let organization = null;
+        if (orgParam) {
+          organization = organizations.find((o) => o.organization_id === orgParam) || null;
+          if (!organization) {
+            return tolak('Organisasi tidak ditemukan atau keanggotaan Anda di sana sudah tidak aktif', 403);
+          }
+        } else if (organizations.length === 1) {
+          organization = organizations[0];
+        } else {
+          return tolak('organization_id wajib dipilih; Anda terhubung ke lebih dari satu organisasi', 400);
+        }
+
+        let unitId = unitParam;
+        if (!unitId) {
+          const units = organization.units || [];
+          if (units.length === 0) {
+            return tolak('Akun ini tidak terhubung ke unit mana pun, jadi data pendidikan tidak dapat dibaca', 403);
+          }
+          if (units.length > 1) {
+            return tolak('unit_id wajib dipilih; pengguna terhubung ke lebih dari satu unit', 400);
+          }
+          unitId = units[0].unit_id;
+        }
+
+        // `resolveContext()` dengan unitId EKSPLISIT: ia yang memutuskan apakah
+        // unit itu benar-benar milik pengguna, dan sekaligus menurunkan
+        // organisasinya. Unit milik orang lain menghasilkan konteks kosong,
+        // bukan 404 yang membocorkan keberadaannya.
+        const context = await rbacService.resolveContext(session.user.id, {
+          organizationId: organization.organization_id,
+          unitId
+        });
+        if (!context.organizationId || !context.unitId) {
+          return tolak('Unit tidak ditemukan atau keanggotaan Anda di sana sudah tidak aktif', 403);
+        }
+
+        const allowed = await rbacService.hasPermission(session.user.id, context.unitId, permission);
+        if (!allowed) {
+          return tolak('Anda tidak memiliki izin untuk membaca data pendidikan ini', 403);
+        }
+
+        return { ok: true, context };
+      };
+
+      const educationPaging = () => ({
+        limit: url.searchParams.get('limit'),
+        offset: url.searchParams.get('offset')
+      });
+
+      /* ------------------------------------------------------- santri */
+      if (url.pathname === '/api/education/students' && request.method === 'GET') {
+        const guard = await educationGuard({ permission: 'student:view' });
+        if (!guard.ok) return guard.response;
+
+        const { students, limit, offset } = await educationService.listStudents({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          ...educationPaging()
+        });
+        return jsonResponse({ success: true, data: { students, limit, offset } }, 200, baseHeaders);
+      }
+
+      /* -------------------------------------------------------- kelas */
+      if (url.pathname === '/api/education/classes' && request.method === 'GET') {
+        const guard = await educationGuard({ permission: 'class:view' });
+        if (!guard.ok) return guard.response;
+
+        const { classes, limit, offset } = await educationService.listClasses({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          ...educationPaging()
+        });
+        return jsonResponse({ success: true, data: { classes, limit, offset } }, 200, baseHeaders);
       }
     }
 
