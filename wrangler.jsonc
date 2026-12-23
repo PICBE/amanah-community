@@ -20,7 +20,7 @@
     }
   ],
   "vars": {
-    "ENVIRONMENT": "development",
+    "ENVIRONMENT": "production",
     "SESSION_TTL_DAYS": 30,
     "LOGIN_MAX_ATTEMPTS": 5,
     "LOGIN_WINDOW_MINUTES": 15,
