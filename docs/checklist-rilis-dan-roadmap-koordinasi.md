@@ -2021,3 +2021,816 @@ Kedua cabang (`feat/finance-module` dan `feat/ui-buku-kas`) berpisah dari `76a8a
 4. `0038` pada DB nyata belum terpenuhi (prasyarat 5 butir belum dipenuhi).
 5. Lubang `B6c` ditunda menunggu API (`R6`).
 
+---
+
+### 10.18 PAKET Q — MEKANISME DEPLOY + KESIAPAN MERGE (BACA-SAJA + DOKUMEN)
+
+**Status paket: SELESAI SEBAGAI DOKUMEN.** Tidak ada merge, deploy, rebase, amend,
+atau push ke `origin/main` yang dijalankan. Tidak ada berkas kode yang diubah —
+`package.json`, `wrangler.jsonc`, dan `public/sw.js` tetap seperti sebelumnya.
+Tidak ada `npm install`, `npm ci`, `npm test`, `npm run deploy`, atau eksekusi
+`tests/e2e/*` dijalankan pada paket ini.
+
+#### 10.18.1 Mekanisme deploy — perintah manual, BUKAN deploy-saat-merge
+
+**Kesimpulan: deploy adalah perintah manual.** Bukti, semuanya dibaca langsung:
+
+| Bukti | Isi |
+|---|---|
+| `package.json` `scripts.deploy` | `"deploy": "wrangler deploy"` |
+| `package.json` `scripts.deploy:preview` | `"deploy:preview": "wrangler deploy --env preview"` |
+| `package.json` `devDependencies.wrangler` | `4.176.0` |
+| `README.md` baris 93–99 | Instruksi manual: `npx wrangler d1 migrations apply amanah-community-d1 --remote` lalu `npm run deploy` |
+| Workflow deploy | **Tidak ada.** `git ls-tree -r --name-only origin/main .github/` hanya memuat `.github/workflows/test.yml` |
+| `gh api repos/PICBE/amanah-community/environments` | `{"total_count":0,"environments":[]}` |
+| `gh api repos/PICBE/amanah-community/deployments` | `[]` |
+
+Karena tidak ada workflow deploy dan tidak ada environment terdaftar di GitHub,
+**merge ke `main` kemungkinan besar TIDAK memicu deploy produksi.** Kata
+"kemungkinan besar" dipakai dengan sengaja: check `Cloudflare Pages` yang sukses
+pada `main` **belum terjelaskan**, sehingga jalur deploy otomatis lewat integrasi
+Git Cloudflare tidak dapat dikesampingkan dari repo ini saja.
+
+> DIBATALKAN oleh §10.18.1b: pemilik mengonfirmasi yang ada di Cloudflare hanya landing page.
+>  Merge ke main TIDAK men-deploy Worker. Kalimat 'kemungkinan besar' di atas adalah keadaan
+>  pengetahuan sebelum konfirmasi dan tidak boleh dikutip sebagai status terkini.
+
+**Ketiga kemungkinan yang diuji, dan hasilnya:**
+
+- **(a) Workers Builds (Git integration) — TIDAK DIDUKUNG BUKTI.** Tidak ada
+  bagian konfigurasi yang mengikat Worker ke branch, tidak ada workflow, tidak
+  ada environment GitHub. Check `Cloudflare Pages` pada `main` tetap menjadi
+  anomali yang tidak dijelaskan oleh model ini.
+- **(b) `wrangler deploy` manual — DIDUKUNG BUKTI.** Skrip `deploy` dan
+  `deploy:preview` ada di `package.json`, `wrangler` 4.176.0 terpasang sebagai
+  devDependency, dan README memberi urutan perintah manual. Model ini juga
+  konsisten dengan catatan historis: deploy terakhir gagal karena
+  `You are not authenticated`, artinya deploy memang dijalankan dari tangan,
+  bukan dari CI.
+- **(c) Cloudflare Pages — SEBAGIAN, HANYA UNTUK PREVIEW.** Check bernama
+  `Cloudflare Pages` (app `cloudflare-workers-and-pages`) sukses pada commit
+  `main` `a560069` **dan** pada commit PR #2 `6fedc3c`, tetapi
+  `output_summary` pada `main` menulis
+  `Preview URL: https://074bba54.amanah-community.pages.dev` — URL preview
+  berhashing, bukan URL produksi. `gh api .../pages` mengembalikan `404`,
+  jadi Pages tidak dikelola lewat integrasi GitHub Pages.
+
+**Path dashboard yang harus diperiksa pemilik** (nama Worker dari
+`wrangler.jsonc` adalah `amanah-community`, basis data `amanah-community-d1`):
+
+1. **Worker `amanah-community`** → `Workers & Pages` → `amanah-community` →
+   **Settings → Build** → periksa apakah ada **Git integration / Build
+   configuration** beserta nama **production branch**-nya. Jika tidak ada,
+   model (b) yang berlaku dan merge tidak memicu deploy.
+2. **Proyek Pages `amanah-community`** → `Workers & Pages` →
+   `amanah-community` (Pages) → **Settings → Build & deployments →
+   Production branch**. Di sinilah tertulis branch produksi proyek Pages.
+3. **Workers & Pages → `amanah-community` → Deployments** — bandingkan tanggal
+   deploy terakhir dengan tanggal commit `main`. Jika ada deploy yang lebih muda
+   daripada commit terakhir, berarti ada jalur otomatis.
+
+**`wrangler.jsonc` utuh — kunci yang relevan dengan deployment:**
+
+| Kunci | Nilai | Catatan |
+|---|---|---|
+| `name` | `amanah-community` | Nama Worker. Inilah yang dicari di dashboard |
+| `main` | `workers/index.js` | Titik masuk Worker (router manual, API di `/api/*`) |
+| `assets.directory` | `./public` | Aset statis PWA |
+| `assets.binding` | `ASSETS` | |
+| `assets.not_found_handling` | `single-page-application` | |
+| `assets.html_handling` | `auto-trailing-slash` | |
+| `assets.run_worker_first` | `false` | Aset dilayani sebelum Worker |
+| `d1_databases[0].binding` | `DB` | |
+| `d1_databases[0].database_name` | `amanah-community-d1` | |
+| `d1_databases[0].migrations_dir` | `migrations` | |
+| `triggers.crons` | `["17 3 * * *"]` | Sekali sehari, membuang `login_attempts` kedaluwarsa |
+| `compatibility_date` | `2026-12-18` | |
+| **`env.*`** | **TIDAK ADA** | Tidak ada bagian `[env.*]` maupun kunci `env:`; `git log -S'[env.'` atas `wrangler.jsonc` juga kosong, jadi bagian itu **tidak pernah** ada di riwayat |
+
+**`docs/deployment/landing-page.md`** — berkas ini **RENCANA**, bukan laporan
+penerapan (baris 3: "Status: RENCANA. Belum ada deploy, belum ada perubahan DNS,
+belum ada secret."). Isinya:
+- Menyebut perintah deploy, tetapi untuk **landing page statis** di `site/`,
+  bukan untuk aplikasi: `npx wrangler deploy --config wrangler.site.jsonc`
+  (baris 76), dijalankan **setelah pemilik setuju**.
+- Menyebut nama Worker terpisah `amanah-community-site` (baris 115) untuk
+  landing page, dibedakan dari Worker API.
+- Merekomendasikan **Workers Static Assets** alih-alih Pages (baris 41–44),
+  dengan alasan repo sudah 100% `wrangler`-berbasis.
+- **Tidak** menyebut production branch. Tidak ada satu baris pun yang mengikat
+  branch ke deploy.
+
+**`README.md` dan `CONTRIBUTING.md`** — README baris 93–102 memberi instruksi
+deploy manual (lihat tabel di atas) dan menutupnya dengan "Deploy belum pernah
+dilakukan untuk proyek ini." CONTRIBUTING **tidak** memuat instruksi deploy; ia
+hanya mengatur penulisan klaim (baris 64–65: alamat aplikasi selalu ditandai
+"direncanakan" selama belum ada deployment; dilarang menambah klaim deployment
+tanpa bukti).
+
+#### 10.18.1b FAKTA CLOUDFLARE DARI PEMILIK — gerbang G1 TERTUTUP
+
+**Fakta dari pemilik (otoritatif, bukan inferensi): "yang ada di Cloudflare hanya
+landing page."** Satu kalimat itu menutup anomali yang sebelumnya tidak bisa
+dijelaskan dari repo, dan mengubah dua kesimpulan di §10.18.1.
+
+**Konsekuensi 1 — check `Cloudflare Pages` membangun landing page, bukan aplikasi.**
+Check `Cloudflare Pages` yang sukses pada `main` `a560069` dan pada commit PR #2
+`6fedc3c` membangun **`site/`** — halaman statis pemasaran — bukan Worker API.
+Itu sebabnya `output_summary` menulis `Preview URL:
+https://074bba54.amanah-community.pages.dev` tanpa pernah menyebut URL produksi
+aplikasi: yang dibangun memang bukan aplikasinya. Kecurigaan di §10.18.1 bahwa
+Pages bisa jadi jalur deploy aplikasi **tidak berlaku lagi**.
+
+**Konsekuensi 2 — merge ke `main` TIDAK men-deploy Worker.** Tidak ada jalur
+otomatis apa pun yang men-deploy aplikasi. Model (b) `wrangler deploy` manual
+kini **terkonfirmasi**, bukan lagi "kemungkinan besar". Kalimat "kemungkinan
+besar" pada §10.18.1 sudah tidak berlaku dan tidak boleh dikutip lagi sebagai
+status terkini.
+
+**Konsekuensi 3 — aplikasi di `mushola.qiqinas.workers.dev` di-deploy MANUAL.**
+Konsisten penuh dengan `npm run deploy` di README baris 93–99: deploy dijalankan
+dari tangan, bukan dari CI, dan bukan dari merge.
+
+**TEMUAN BARU — state produksi tidak terlacak.** Yang berjalan di Worker
+tersebut **tidak diketahui** apakah cocok dengan `origin/main` (`a560069`),
+`feat/finance-module` (`518d1f3`), atau `feat/ui-buku-kas` (`6fedc3c`).
+Tidak ada artefak di repo yang merekam commit mana yang dipakai saat deploy
+terakhir. Nama Worker pada Worker yang berjalan (`"name": "mushola"` di
+`legacy/mushola/wrangler.jsonc` dan `audit/mushola-inspect/wrangler.jsonc`)
+juga **berbeda** dari `"name": "amanah-community"` di `wrangler.jsonc` proyek
+ini, sehingga klaim "produksi = kode di repo ini" bahkan belum bisa dipastikan
+dari nama saja. Statusnya: **BELUM DIVERIFIKASI**, dan tidak boleh diasumsikan
+sama dengan salah satu branch.
+
+**README baris 102 terjelaskan.** Kalimat "Deploy belum pernah dilakukan untuk
+proyek ini" **bukan** kontradiksi lagi: deploy manual memang dijalankan tanpa
+memperbarui README. README-nya yang tertinggal, bukan deploy-nya yang tidak ada.
+Dokumen itu **tidak diubah** pada paket ini (batas keras), sehingga
+ketidakcocokannya tetap tercatat sebagai utang dokumen sampai pemilik
+memutuskan.
+
+**Kontradiksi yang TETAP TERBUKA — hanya satu, `--env preview`.**
+`package.json` memuat `"deploy:preview": "wrangler deploy --env preview"`,
+sedangkan `wrangler.jsonc` **tidak punya bagian `env.*`** dan riwayat
+membuktikan bagian itu tidak pernah ada (`git log -S'[env.' -- wrangler.jsonc`
+kosong). Fakta "hanya landing page" tidak menjelaskan ini: skrip itu menunjuk
+lingkungan yang tidak dideklarasikan. Butuh jawaban pemilik apakah environment
+`preview` pernah dibuat di dashboard, atau skrip itu memang belum pernah jalan.
+
+**Path dashboard yang masih perlu diperiksa pemilik** (diperkecil dari tiga
+menjadi satu, sesuai fakta baru):
+`Workers & Pages` → `amanah-community` → **Deployments**, lalu bandingkan
+tanggal deploy terakhir dengan tanggal commit ketiga kandidat di atas. Itu satu-
+satunya cara menutup temuan "state produksi tidak terlacak". Bagian
+Build & deployments milik **Pages** tidak perlu diperiksa lagi untuk tujuan ini,
+karena yang dibangun di sana adalah landing page.
+
+#### 10.18.1c DUA TEMUAN DEPLOY — nama Worker dan risiko `--env preview`
+
+Dua temuan di bawah **berdiri sendiri**: keduanya bukan konsekuensi fakta
+landing page, dan keduanya belum ditutup. Tidak ada kesimpulan tentang mana yang
+"benar" diambil di sini; yang dilaporkan hanya nilai persis dan akibat
+mekanisnya.
+
+**(a) Nama Worker di konfigurasi tidak cocok dengan Worker yang melayani pengguna.**
+
+Nilai persis `"name"` di `wrangler.jsonc` proyek ini:
+
+```
+"name": "amanah-community",
+```
+
+Nilai persis `"name"` pada konfigurasi Worker yang terkait alamat
+`mushola.qiqinas.workers.dev` — `legacy/mushola/wrangler.jsonc` baris 14 dan
+`audit/mushola-inspect/wrangler.jsonc` baris 14:
+
+```
+"name": "mushola",
+```
+
+Perbandingan langsung:
+
+| Berkas konfigurasi | Nilai `"name"` | Alamat yang dilayani |
+|---|---|---|
+| `wrangler.jsonc` (proyek ini) | `amanah-community` | `amanah-community.workers.dev` menurut `docs/deployment/domain-plan.md` baris 59 dan 82 |
+| `legacy/mushola/wrangler.jsonc` | `mushola` | `mushola.qiqinas.workers.dev` menurut `MEMORIA.md` dan `audit/` |
+
+**Konsekuensi mekanisnya:** `npm run deploy` menjalankan `wrangler deploy`
+tanpa argumen `--name`, sehingga ia membaca `"name"` dari `wrangler.jsonc` di
+direktori kerja — yaitu **`amanah-community`**. Jadi `npm run deploy` **tidak
+menargetkan Worker yang melayani pengguna** (`mushola`). Menjalankan perintah itu
+dari repo ini akan membuat atau memperbarui Worker `amanah-community`, bukan
+`mushola`: dua Worker terpisah, dua basis kode yang mungkin berbeda, dan satu
+alamat publik yang dilayani oleh konfigurasi di `legacy/`.
+
+**Ini TIDAK disimpulkan** sebagai salah satu dari: (i) Worker `mushola` sudah
+basi dan seharusnya diganti, (ii) Worker `amanah-community` adalah penerus yang
+belum dipromosikan, atau (iii) proyek ini memang dua aplikasi. Ketiganya
+mungkin, dan repo tidak memuat bukti yang memutuskan. Yang dilaporkan hanya
+fakta bahwa nama tidak cocok dan akibatnya pada perintah deploy.
+
+**(b) `deploy:preview` berpotensi men-deploy ke jalur produksi.**
+
+`package.json` memuat:
+
+```
+"deploy:preview": "wrangler deploy --env preview"
+```
+
+`wrangler.jsonc` **tidak punya bagian `env.*`** maupun kunci `env:` — dan
+riwayat membuktikan bagian itu tidak pernah ada (`git log -S'[env.' --
+wrangler.jsonc` mengembalikan kosong).
+
+**Akibat mekanisnya:** tanpa bagian `env.preview`, `wrangler` tidak menemukan
+konfigurasi bertingkat untuk environment `preview`. Perilaku `wrangler` dalam
+keadaan ini adalah memakai konfigurasi **top-level** dari `wrangler.jsonc` —
+yaitu konfigurasi yang dipakai untuk produksi: `main: workers/index.js`,
+`assets.directory: ./public`, dan `d1_databases[0].database_name:
+amanah-community-d1`.
+
+**Risiko, dinyatakan sebagai risiko bukan sebagai kepastian:** skrip yang
+**berlabel pratinjau** berpotensi men-deploy ke **jalur produksi** dan menyentuh
+basis data produksi `amanah-community-d1`. Siapa pun yang menjalankan
+`npm run deploy:preview` dengan maksud mencoba di lingkungan aman mungkin
+mendapatkan hal sebaliknya. Karena itu `npm run deploy:preview` **tidak
+dijalankan** pada paket ini, dan tidak boleh dijalankan sampai pemilik
+memutuskan: deklarasikan `env.preview` di `wrangler.jsonc` (beserta D1
+pratinjaunya), atau hapus/ubah nama skrip itu agar tidak menjanjikan pemisahan
+yang tidak ada.
+
+`wrangler.jsonc`, `package.json`, dan `README.md` **tidak diubah** pada paket
+ini — ketiganya berada di bawah batas keras.
+
+#### 10.18.1d REPO PRODUKSI BERBEDA — yang berjalan bukan dari repo ini
+
+**Fakta dari pemilik:** aplikasi di `mushola.qiqinas.workers.dev` berasal dari
+**repo yang berbeda**. Fakta ini tidak dibaca dari isi repo, tidak disimpulkan
+dari nama Worker, dan tidak diverifikasi dengan menyentuh repo tersebut — repo
+produksi **tidak diakses** dan **tidak ditebak** isinya pada paket ini.
+
+Konsekuensi yang wajib dinyatakan eksplisit, karena masing-masing mengubah arti
+pekerjaan yang sudah dilakukan:
+
+**(a) Aplikasi yang dipakai pengguna TIDAK berasal dari repo ini.**
+Kode di `amanah-Community` bukan sumber aplikasi yang sedang melayani pengguna.
+Kesamaan nama modul, kemiripan `sw.js`, atau kesamaan kosakata UI **tidak**
+membuktikan keduanya satu garis keturunan kode.
+
+**(b) Merge PR #1 dan PR #2 TIDAK mengubah aplikasi yang berjalan.**
+Menggabungkan `feat/finance-module` dan `feat/ui-buku-kas` ke `main` **tidak
+menyentuh** aplikasi di `mushola.qiqinas.workers.dev` sedikit pun. Tidak ada
+efek yang sampai ke pengguna dari merge itu. Siapa pun yang mengharapkan
+perbaikan terlihat setelah merge akan kecewa, dan itu bukan kegagalan merge —
+itu konsekuensi dari fakta ini.
+
+**(c) `npm run deploy` dari repo ini TIDAK menargetkan Worker produksi.**
+`"name"` di `wrangler.jsonc` adalah `amanah-community`, sedangkan Worker yang
+melayani pengguna bernama `mushola` (rincian nilai persis di §10.18.1c butir a).
+Menjalankan `npm run deploy` dari repo ini tidak akan memperbarui aplikasi yang
+berjalan; ia menargetkan Worker lain.
+
+**(d) Seluruh verifikasi sejak Paket C memvalidasi kode yang belum pernah
+melayani pengguna.**
+Termasuk di dalamnya: **19/19 uji skema pendidikan**, seluruh `node --test`
+manual di `:memory:`, dan **simulasi merge dua tahap** di §10.18.3. Semuanya
+bernilai sebagai **fondasi** — membuktikan bahwa kode ini koheren, dapat diuji,
+dan dapat digabung. Tetapi semuanya **bukan bukti kesiapan rilis untuk aplikasi
+yang berjalan**, karena kode yang diuji tidak pernah menjadi kode yang dipakai
+pengguna. Menyebut hasil itu "siap rilis" akan melebih-lebihkan bukti.
+
+**(e) Status migrasi `0019`–`0038` di repo produksi TIDAK DIKETAHUI.**
+Tidak ada cara mengetahui dari repo ini apakah migrasi itu **sudah diterapkan
+seluruhnya, sebagian, atau belum pernah** pada basis data yang dipakai aplikasi
+produksi. Ketiganya sama-sama mungkin dan ketiganya menuntut penanganan berbeda.
+Karena itu tidak ada kesimpulan yang diambil, dan tidak ada tebakan yang dibuat.
+
+**Rencana rilis berubah bentuk.** Sebelumnya urutan yang masuk akal adalah
+"merge, lalu deploy". Dengan fakta ini, urutannya bukan itu lagi:
+
+> **Bukan** "merge lalu deploy".
+> **Melainkan** "tentukan hubungan repo ini dengan repo produksi lebih dulu".
+
+Pertanyaan yang harus dijawab pemilik sebelum urutan mana pun bisa disusun:
+apakah repo ini dimaksudkan menjadi **penerus** repo produksi (dan aplikasi
+berjalan akan digantikan), **cabang pengembangan terpisah** (dan keduanya hidup
+berdampingan), atau **upaya ulang** (dan aplikasi berjalan akan dipensiunkan)?
+Tanpa jawaban itu, merge PR #1/#2 tetap boleh dikerjakan sebagai pekerjaan
+teknis, tetapi tidak dapat disebut sebagai langkah menuju rilis aplikasi yang
+berjalan.
+
+**Yang TIDAK disimpulkan di sini:** isi, versi, keadaan, atau riwayat repo
+produksi. Tidak ada satu baris pun di bagian ini yang menggambarkan repo itu.
+
+#### 10.18.1e KEPUTUSAN ARSITEKTUR — amanah-community adalah INSTALASI TERPISAH
+
+**Fakta dari pemilik:** repo produksi adalah **`https://github.com/PICBE/mushola`**
+— berbeda dari **`PICBE/amanah-community`**. Dan keputusannya:
+**`amanah-community` dijalankan sebagai instalasi terpisah, bukan pengganti
+`mushola`.**
+
+Isi, versi, dan keadaan `PICBE/mushola` **tidak disimpulkan** di sini. Repo itu
+**tidak diakses dan tidak diaudit** pada paket ini.
+
+**Konsekuensi yang berlaku:**
+
+**(a) `mushola` tetap berjalan apa adanya, dengan datanya utuh.**
+Pekerjaan di repo ini **tidak menyentuh** `mushola` maupun datanya. Tidak ada
+deploy, tidak ada migrasi, tidak ada perubahan konfigurasi yang diarahkan ke
+sana. Aplikasi yang dipakai pengguna hari ini tetap seperti hari ini.
+
+**(b) `amanah-community` adalah instalasi baru dengan data baru.**
+Tidak ada migrasi data dari `mushola`. Basis data `amanah-community-d1` dimulai
+dari kosong, dan seluruh isinya nanti berasal dari pemakaian instalasi baru ini.
+
+**(c) `"name": "amanah-community"` di `wrangler.jsonc` adalah BENAR.**
+Temuan "nama Worker tidak cocok" di §10.18.1c butir a — yang menyebut
+`amanah-community` tidak sama dengan `mushola` — **DIBATALKAN oleh sub-butir
+ini**. Ketidakcocokan itu **bukan cacat**: dua Worker berbeda adalah
+**konsekuensi yang diinginkan** dari keputusan instalasi terpisah. `npm run
+deploy` menargetkan Worker instalasi baru, dan itu memang targetnya.
+Yang **tetap berlaku** dari §10.18.1c hanyalah butir (b): risiko `--env preview`.
+
+**(d) Prinsip blueprint #2 ("data lama wajib dipertahankan") TIDAK dilanggar.**
+Data lama **tetap di `mushola`, tidak dihapus**. Yang tidak dilakukan adalah
+**memindahkannya**. "Dipertahankan" berarti tidak hilang; ia tidak menuntut
+dipindahkan ke instalasi lain. Karena itu instalasi terpisah justru **memenuhi**
+prinsip itu, bukan melanggarnya.
+
+**(e) Impor data `mushola` kelak = paket terpisah, terhadap skema yang belum diaudit.**
+Bila nanti data `mushola` perlu diimpor, itu pekerjaan **tersendiri**, bukan
+bagian dari rilis ini, dan harus menghadapi pertanyaan yang belum terjawab:
+skema `mushola` belum diaudit di sini, sehingga bentuk, tipe, dan arti
+kolomnya belum diketahui. Paket itu tidak dijadwalkan dan tidak dimulai.
+
+**Yang berubah pada rencana.** Pertanyaan terbuka di §10.18.1d — "hubungan repo
+ini dengan repo produksi" — kini **terjawab**: hubungannya adalah
+**berdampingan**, bukan penggantian. Karena itu urutan rilis untuk
+`amanah-community` kembali berdiri sendiri: ia tidak lagi menunggu keputusan
+hubungan dua repo, melainkan menunggu **deploy pertama Worker
+`amanah-community`** dan **data awal instalasi baru**, keduanya belum ada.
+
+#### 10.18.2 Dua kontradiksi terbuka — butuh jawaban pemilik
+
+**(i) `deploy:preview` menunjuk environment yang tidak ada.**
+`package.json` memuat `"deploy:preview": "wrangler deploy --env preview"`,
+tetapi `wrangler.jsonc` **tidak punya bagian `env.*`** sama sekali —
+dan riwayat membuktikan bagian itu tidak pernah ada (`git log -S'[env.' --
+wrangler.jsonc` kosong). Akibatnya skrip itu tidak akan menemukan konfigurasi
+`preview`: `wrangler` akan menolak atau memakai nilai bawaan yang bukan
+lingkungan pratinjau. **Pertanyaan untuk pemilik:** apakah environment
+`preview` (beserta D1 preview-nya) memang pernah dibuat di dashboard Cloudflare
+sehingga cukup dideklarasikan ulang di `wrangler.jsonc`, atau skrip itu memang
+belum pernah berhasil dijalankan?
+
+**(ii) README menulis "Deploy belum pernah dilakukan", tetapi ada aplikasi yang
+berjalan di `mushola.qiqinas.workers.dev`.**
+Kalimat persisnya ada di `README.md` baris 102. Alamat `mushola.qiqinas.workers.dev`
+muncul di `MEMORIA.md`, `audit/AUDIT-Amanah-Community.md`, dan
+`audit/mushola-inspect/` sebagai produksi.
+
+**Temuan pemeriksaan, dan ini melemahkan kontradiksinya:** Worker yang berjalan
+di alamat itu bernama **`mushola`**, bukan `amanah-community`.
+`legacy/mushola/wrangler.jsonc` dan `audit/mushola-inspect/wrangler.jsonc`
+keduanya memuat `"name": "mushola"`, sedangkan `wrangler.jsonc` proyek ini
+memuat `"name": "amanah-community"`. Jadi keduanya adalah **dua Worker
+berbeda**, dan aplikasi mushola yang lama dapat berjalan sementara
+`amanah-community` sendiri memang belum pernah dideploy — tanpa saling
+bertentangan.
+
+Karena itu kontradiksi (ii) dicatat **sebagai pertanyaan terbuka, bukan sebagai
+temuan pelanggaran**, dan butuh jawaban pemilik berupa satu hal: **apakah
+`mushola.qiqinas.workers.dev` dianggap produksi proyek ini, atau hanya aplikasi
+pendahulu yang terpisah?** Jika dianggap produksi, maka README baris 102 salah
+dan harus dikoreksi. Jika tidak, README benar dan alamat itu bukan milik proyek
+ini.
+
+#### 10.18.3 Simulasi merge dua tahap (baca-saja, tanpa menyentuh worktree)
+
+Metode: `git merge-tree --write-tree` untuk setiap tahap, ditambah
+`git commit-tree` pada objek **dangling tanpa ref** sebagai penghubung tahap 1
+ke tahap 2. Objek itu tidak menjadi branch, tidak di-push, dan tidak
+mempengaruhi pohon kerja.
+
+**Tahap 1 — `feat/finance-module` → `origin/main`: BERSIH, exit 0.**
+
+```
+tree = a7ff8dde43a1e1826bf6684b17ded4c260bbd82a
+commit penghubung (dangling) = 3961b4ad60e035b286ebdc587613f3f2832780b6
+```
+
+**Tahap 2 — `feat/ui-buku-kas` → hasil tahap 1: KONFLIK, exit 1, tepat SATU berkas.**
+
+```
+tree = d4430b66dc02ff031306868cf5f3360b4040dc14
+CONFLICT (content): Merge conflict in public/sw.js
+```
+
+Isi konfliknya hanya baris versi:
+
+```
+<<<<<<< hasil tahap 1
+const VERSION = 'amanah-v26';
+=======
+const VERSION = 'amanah-v27';
+>>>>>>> feat/ui-buku-kas
+```
+
+**Berkas yang di-auto-merge mulus** (keluaran `merge-tree`):
+
+```
+Auto-merging public/index.html
+Auto-merging public/src/locales/ar.js
+Auto-merging public/src/locales/en.js
+Auto-merging public/src/locales/id.js
+Auto-merging public/src/locales/zh-Hans.js
+Auto-merging workers/index.js
+```
+
+Berkas lain yang sempat dicurigai sebagai permukaan konflik (`site/*`) ternyata
+di-merge diam-diam karena blob-nya identik di kedua sisi — konsisten dengan
+catatan `10.15.2`. Konflik **tidak diselesaikan** pada paket ini.
+
+#### 10.18.4 Rekomendasi resolusi `public/sw.js` = `amanah-v27` (usulan, bukan eksekusi)
+
+| Sumber | `VERSION` | `public/src/inventory-ui.js` ada? | Precache menyebut `inventory-ui.js` |
+|---|---|---|---|
+| `origin/main` | `amanah-v25` | tidak | 0 kali |
+| `feat/finance-module` (PR #1) | `amanah-v26` | tidak | 0 kali |
+| `feat/ui-buku-kas` (PR #2) | `amanah-v27` | **ADA** | **1 kali** |
+
+**Rekomendasi: `amanah-v27`.** Alasannya terukur, bukan selera:
+`public/src/inventory-ui.js` hanya ada di pohon `feat/ui-buku-kas`. Setelah
+kedua PR digabung, berkas itu **ada** di pohon hasil. Memilih `v25` atau `v26`
+menghasilkan service worker yang precache-nya tidak memuat
+`inventory-ui.js`, sehingga panel inventaris gagal dimuat bagi pengguna lama
+yang cache-nya masih terikat versi lama.
+
+**Resolusi konflik ini adalah tindakan merge dan BUTUH PERSETUJUAN TERPISAH.**
+Paket ini hanya mengusulkan; `public/sw.js` tidak diubah.
+
+#### 10.18.5 Utang E2E — berkas yang tidak pernah dijalankan CI
+
+Glob `test` di `package.json` baris 13, persis:
+
+```
+"test": "node --test \"tests/**/*.test.js\"",
+```
+
+Berkas `tests/e2e/*.mjs` berjumlah **15 di pohon induk** dan **16 di pohon anak**
+(`wt-ui-buku-kas` menambah `panel-inventaris.mjs`), dan **NOL** di antaranya
+tercakup glob — ekstensinya `.mjs`, polanya menuntut `.test.js`. Artinya
+**tidak satu pun berkas e2e pernah dijalankan CI**, bahkan sekali.
+
+Daftar pohon induk (15):
+
+```
+backup-restore.mjs  captura-dasbor.mjs  capturas-anchos.mjs
+flujo-navegador.mjs  helper-bahasa.mjs  jalankan-semua.mjs
+laporan-pengguna.mjs  panel-anggota.mjs  panel-jenis-lembaga.mjs
+panel-pemeliharaan.mjs  panel-pengelola-organisasi.mjs
+panel-staf-platform.mjs  pemilih-konteks.mjs  server-uji.mjs
+sonda-maquetacion.mjs
+```
+
+**`backup-restore.mjs` termasuk yang tidak pernah jalan.** Itu yang paling
+merugikan: jalur backup/restore adalah pengaman data lembaga, dan satu-satunya
+uji perilakunya tidak pernah dieksekusi otomatis.
+
+**Rekomendasi: workflow e2e terpisah, sebagai paket tersendiri**, dengan
+pemasangan browser eksplisit (langkah `npx playwright install --with-deps
+chromium` atau padanannya) dan `npm run server` sebagai prasyarat. Paket itu
+belum dijadwalkan dan tidak dikerjakan di sini.
+
+**Memperluas glob `npm test` SEKARANG akan merusak CI.** Alasannya konkret:
+berkas e2e membutuhkan browser dan server uji yang hidup, membuka
+`.local/dev.sqlite` langsung (sembilan skrip), dan sebagian menulis tangkapan
+layar. Menyertakannya ke `node --test "tests/**/*.test.js"` membuat CI gagal
+bukan karena kode salah, melainkan karena lingkungannya tidak disiapkan —
+sehingga CI berhenti menjadi sinyal. Glob **tidak** diubah pada paket ini.
+
+#### 10.18.6 Inventaris 46 berkas PR #1 per area
+
+Sumber: `git diff --name-status origin/main...feat/finance-module`, dan
+`gh pr view 1 --json changedFiles` yang juga menyebut **46**. Cocok.
+
+| Area | Jumlah | Berkas |
+|---|---|---|
+| Finance — inti | 9 | `src/modules/finance/financeService.js` (A); `migrations/0019_finance_foundation.sql` (A); `0020_finance_periods.sql` (A); `0031_finance_periods.sql` (A); `0032_finance_inventory_enhancements.sql` (A); `0034_finance_org_owner_permissions.sql` (A); `0035_finance_ketua_record_permission.sql` (A); `0037_finance_ketua_record_grant_fix.sql` (A); `docs/security/keuangan-otorisasi.md` (A) |
+| Finance — dokumen rencana | 1 | `docs/keuangan-wakaf-rencana.md` (A) |
+| Inventory | 4 | `src/modules/inventory/inventoryService.js` (A); `migrations/0021_inventory_stocktakes.sql` (A); `migrations/0036_inventory_stocktake_approve_grants.sql` (A); `tests/integration/rute-inventaris.test.js` (A) |
+| **Pendidikan — TAK TERDUGA** | **1** | **`migrations/0030_pendidikan_foundasi.sql` (A)** — migrasi pendidikan menumpang PR bernama "finance" |
+| Tes (selain inventaris) | 5 | `tests/integration/rute-keuangan.test.js`; `rute-keuangan-daftar.test.js`; `rute-keuangan-master.test.js`; `tests/unit/finance-service.test.js`; `finance-master-data.test.js`; `inventory-service.test.js` (semua A) |
+| Locale / shell frontend | 6 | `public/src/locales/{ar,en,id,zh-Hans}.js` (M); `public/index.html` (M); `public/sw.js` (M) |
+| Backend / skrip | 3 | `workers/index.js` (M); `src/modules/backup/backupService.js` (M); `scripts/_cek-skema-finance.mjs` (A) |
+| **Situs pemasaran — TAK TERDUGA** | **3** | **`site/index.html` (M); `site/styles.css` (M); `site/logo.svg` (A)** — di luar cakupan modul keuangan |
+| Dokumentasi | 9 | `docs/audit-rilis-pra-merge.md` (A); `docs/handoff-keuangan-inventaris.md` (A); `docs/handoff-roadmap-dan-sponsor.md` (A); `docs/roadmap.md` (A); `docs/sponsor-rencana.md` (A); `docs/pendaftaran/claude-for-oss.md` (A); `docs/dukungan-bahasa.md` (M); `docs/oss/claude-for-oss.md` (M); `CHANGELOG.md` (A) |
+| Akar / meta | 5 | `README.md` (M); `CONTRIBUTING.md` (M); `MEMORIA.md` (M); `tests/unit/i18n.test.js` (M) |
+
+Catatan: baris "Tes" di atas memuat 6 nama karena `inventory-service.test.js`
+dihitung di sana bersama lima tes keuangan; bila `rute-inventaris.test.js`
+dipisah ke area Inventory (seperti pada tabel), jumlah tes finance = 5 dan
+total tetap 46. Verifikasi ulang per area dianjurkan sebelum dipakai sebagai
+dasar persetujuan.
+
+**Dua kelompok berkas tak terduga yang wajib dicatat** (bukan penilaian salah
+benar, hanya penanda agar tidak lolos dari tinjauan):
+- `site/*` — tiga berkas situs pemasaran.
+- `migrations/0030_pendidikan_foundasi.sql` — migrasi modul pendidikan.
+
+Keduanya ikut terbawa PR #1 dan **tidak** termasuk modul keuangan. Meninjau PR
+#1 sebagai "PR finance" akan melewatkan keduanya.
+
+#### 10.18.7 Fakta tumpang tindih: 37 dari 46 berkas PR #1 juga ada di diff PR #2
+
+`comm -12` antara daftar berkas `origin/main...feat/finance-module` dan
+`origin/main...feat/ui-buku-kas` menghasilkan **37 berkas yang sama**. Hanya
+**8 berkas** eksklusif PR #1. Diff PR #2 terhadap `origin/main` berukuran
+**56 berkas**.
+
+Setelah PR #1 di-merge ke `main`, diff PR #2 **menyusut ke sekitar 9 berkas** —
+yaitu bagian yang benar-benar khas `wt-ui-buku-kas`: `public/src/inventory-ui.js`,
+`public/src/app.js`/`app.css` (bagian UI), `migrations/0038`, tes pendidikan,
+dan berkas dokumen UI. Angka "sekitar 9" adalah **perkiraan berdasarkan
+subtraction** dan harus diukur ulang dengan `git diff` setelah merge sungguhan —
+bukan diukur di paket ini karena merge tidak dijalankan.
+
+Konsekuensi praktisnya: **urutan PR menentukan ukuran tinjauan.** Merge PR #1
+lebih dulu membuat PR #2 menjadi tinjauan kecil. Merge PR #2 lebih dulu akan
+memaksa meninjau 56 berkas sekaligus, 37 di antaranya duplikat.
+
+#### 10.18.8 Urutan merge yang direkomendasikan
+
+1. **PR #1 dulu** (`feat/finance-module` → `main`). Tahap 1 terbukti bersih
+   (`tree a7ff8dd`, exit 0) dan membawa seluruh migrasi `0019`–`0037` serta
+   layanan yang menjadi dasar panel.
+2. **PR #2 kemudian**, dengan konflik `public/sw.js` diselesaikan ke
+   **`amanah-v27`** pada saat itu juga. Resolusi itu tindakan merge tersendiri
+   dan butuh persetujuan terpisah.
+3. **CI dijalankan ulang pada hasil merge** sebelum dianggap selesai. Hijau
+   pada masing-masing PR tidak membuktikan hijau pada gabungannya — dan karena
+   CI belum pernah menyentuh kode finance/inventaris sama sekali, hasil pertama
+   itu adalah pembuktian pertama, bukan konfirmasi ulang.
+
+#### 10.18.9 Gerbang yang belum terpenuhi setelah Paket Q
+
+| # | Gerbang | Status |
+|---|---|---|
+| G1 | **Check `Cloudflare Pages`: TERTUTUP** — pemilik mengonfirmasi yang ada di Cloudflare hanya landing page (`site/`), sehingga check itu membangun landing page, bukan aplikasi. Merge ke `main` tidak men-deploy Worker. Rujukan: §10.18.1b | ✅ **TERTUTUP** |
+| G2 | **Resolusi `public/sw.js` belum disetujui** — rekomendasi `amanah-v27` baru usulan | ❌ belum |
+| G3 | **Utang e2e belum dijadwalkan** — 15–16 berkas, nol tercakup CI | ❌ belum |
+| G4 | **Satu kontradiksi tersisa**: `deploy:preview` memakai `--env preview` tanpa bagian `env.*` di `wrangler.jsonc` | ❌ belum |
+| G5 | CI hijau pada hasil merge gabungan | ❌ belum pernah dijalankan |
+| G6 | Persetujuan produksi dari pemilik | ❌ belum |
+| G7 | **State produksi tidak terlacak — TERTUTUP** — `mushola` adalah repo berbeda (`PICBE/mushola`), instalasi terpisah. Rujukan: §10.18.1e | ✅ **TERTUTUP** |
+| G8 | **Nama Worker — TERTUTUP** — `"name": "amanah-community"` memang untuk instalasi baru, bukan cacat. Temuan §10.18.1c butir a dibatalkan. Rujukan: §10.18.1e(c) | ✅ **TERTUTUP** |
+| G9 | **Repo produksi berbeda — TERJAWAB** — `PICBE/mushola`, instalasi terpisah, `mushola` tetap berjalan dengan datanya utuh. Rujukan: §10.18.1e | ✅ **TERJAWAB** |
+| G10 | **Status migrasi di repo produksi — TIDAK RELEVAN** — instalasi terpisah = data baru, bukan migrasi. Rujukan: §10.18.1e(b) | ➖ **TIDAK RELEVAN** |
+| G11 | **Worker `amanah-community` belum pernah di-deploy** — belum ada deploy pertama untuk instalasi baru | ❌ **BELUM** |
+| G12 | **Data awal instalasi baru belum ada** — organisasi, admin, dan tahun ajaran pertama belum diisi | ❌ **BELUM** |
+| G13 | **Risiko `deploy:preview`** — memakai `--env preview` tanpa bagian `env.*`, sehingga berpotensi men-deploy ke Worker produksi `amanah-community` (bukan pratinjau). Rujukan: §10.18.1c butir b | ❌ **BELUM DIVERIFIKASI** |
+
+#### 10.18.10 Koreksi angka
+
+| Angka lama | Angka benar | Sumber |
+|---|---|---|
+| e2e "7 berkas" | **15 pohon induk / 16 pohon anak**, nol tercakup glob | `ls -1 tests/e2e/*.mjs \| wc -l` |
+| PR #1 "45 berkas" | **46 berkas**. Selisihnya `MEMORIA.md` — 46 dikurangi `MEMORIA.md` = 45 | `git diff --name-only origin/main...feat/finance-module \| wc -l`; `gh pr view 1 --json changedFiles` = 46 |
+| "Permukaan konflik `site/*`" (`10.15.2`) | Konflik nyata setelah tahap 1 adalah **`public/sw.js`**; `site/*` di-merge diam-diam | `merge-tree` tahap 2 |
+| `rev-list --left-right` finance-module "3 / 5" | **3 / 9** | `git rev-list --left-right --count origin/main...feat/finance-module` |
+
+Angka 46 **tidak** disesuaikan agar cocok dengan angka lama 45. Hitungan
+dilaporkan apa adanya, dan penyebab selisihnya disebutkan.
+
+#### 10.18.11 Status pohon kerja setelah Paket Q
+
+Kedua pohon bersih sebelum paket ini. Setelah paket ini, **hanya dua berkas
+dokumen** yang berubah di pohon anak, dan keduanya diharapkan masuk PR #2
+sebagai commit dokumen:
+
+- `docs/checklist-rilis-dan-roadmap-koordinasi.md` (bagian `10.18` ini)
+- `docs/status-rilis-amanah.md` (koreksi angka + gerbang baru)
+
+Pohon induk tetap bersih. Tidak ada berkas kode yang disentuh.
+
+**Blocker tersisa setelah Paket Q:**
+1. `Cloudflare Pages` pada `main` belum terjelaskan — mekanisme deploy belum
+   pasti, hanya "kemungkinan besar manual".
+2. Resolusi `public/sw.js` (`amanah-v27`) belum disetujui.
+3. Utang e2e 15–16 berkas belum dijadwalkan sebagai workflow terpisah.
+4. Dua kontradiksi deploy (env `preview` tidak ada; README vs alamat mushola)
+   belum dijawab pemilik.
+5. `0038` pada DB nyata belum terpenuhi (prasyarat 5 butir).
+6. Lubang `B6c` ditunda menunggu API (`R6`).
+7. C2 (merge vs rebase) masih terbuka — rekomendasi tetap **merge**.
+
+> DIBATALKAN oleh §10.18.1b dan §10.19:
+>  (1) 'Cloudflare Pages belum terjelaskan' — check itu membangun landing page (site/), bukan aplikasi.
+>  (4) 'dua kontradiksi deploy' — README vs aplikasi berjalan terjelaskan (deploy manual; aplikasi
+>      berjalan dari PICBE/mushola). Tersisa satu: --env preview tanpa env.*.
+>  Butir 2, 3, 5, 6 pada daftar di atas tetap berlaku.
+
+---
+
+### 10.19 PAKET R — KEPUTUSAN ARSITEKTUR + TUTUP PAKET Q (DOKUMEN)
+
+Paket R menutup pertanyaan yang dibiarkan terbuka Paket Q. Semua isinya berasal
+dari **keputusan pemilik**; tidak ada repo lain yang diakses atau diaudit.
+
+#### 10.19.1 Keputusan: instalasi terpisah
+
+**`amanah-community` dijalankan sebagai INSTALASI TERPISAH, bukan pengganti
+`mushola`.** Repo produksi yang melayani pengguna adalah
+**`https://github.com/PICBE/mushola`** — berbeda dari `PICBE/amanah-community`.
+
+Rincian konsekuensinya ada di **§10.18.1e**. Ringkasnya: `mushola` tetap
+berjalan dengan datanya utuh dan tidak disentuh; `amanah-community` adalah
+instalasi baru dengan data baru tanpa migrasi; `"name": "amanah-community"` di
+`wrangler.jsonc` **benar** untuk instalasi baru, sehingga temuan "nama Worker
+tidak cocok" di §10.18.1c butir a **dibatalkan**; blueprint #2 tidak dilanggar
+karena data lama tetap ada di `mushola`, hanya tidak dipindahkan; impor data
+kelak adalah paket terpisah terhadap skema yang belum diaudit.
+
+> Rujukan: bukti CI (run 51261417587 dan 51262331862) ada di §10.19.9, bukan di bagian ini.
+>  Penanda pada butir 3 daftar blocker menyebut §10.19.1 karena nomor itu sudah terpakai
+>  ketika penanda ditulis.
+
+#### 10.19.2 Peta tiga domain
+
+Kekeliruan yang paling mudah terjadi adalah menyamakan ketiganya. Yang benar:
+
+| Domain | Apa itu | Sumber | Deploy | Status |
+|---|---|---|---|---|
+| `amanah-community.com` | **Landing page**, bukan aplikasi | `site/` di repo ini | Cloudflare Pages | ✅ berjalan |
+| `mushola.qiqinas.workers.dev` | **Aplikasi** yang dipakai pengguna | `PICBE/mushola` (repo berbeda) | Worker manual | ✅ berjalan |
+| Worker `amanah-community` | Aplikasi dari repo ini, instalasi baru | repo ini | `npm run deploy` | ❌ **belum pernah di-deploy** |
+
+#### 10.19.3 Fakta: `amanah-community.com` adalah landing page
+
+**`amanah-community.com` = landing page (Cloudflare Pages), bukan aplikasi.**
+Ini menutup pertanyaan Paket Q soal check `Cloudflare Pages` yang sukses pada
+`main`: check itu **membangun `site/`**, dan karena itu keberhasilannya tidak
+pernah membuktikan apa pun tentang aplikasi. Penutupan gerbang G1 di §10.18.1b
+tetap berlaku.
+
+#### 10.19.4 Tabel gerbang setelah Paket R
+
+| # | Gerbang | Status | Rujukan |
+|---|---|---|---|
+| G1 | Check `Cloudflare Pages` | ✅ TERTUTUP | §10.18.1b |
+| G2 | Resolusi `public/sw.js` (`amanah-v27`) | ❌ belum | §10.18.4 |
+| G3 | Utang e2e 15–16 berkas | ❌ belum | §10.18.5 |
+| G4 | Satu kontradiksi tersisa: `--env preview` tanpa `env.*` | ❌ belum | §10.18.1c(b) |
+| G5 | CI hijau pada hasil merge gabungan | ❌ belum pernah dijalankan | 10.18.3 |
+| G6 | Persetujuan produksi dari pemilik | ❌ belum | — |
+| G7 | State produksi tidak terlacak | ✅ **TERTUTUP** | §10.18.1e |
+| G8 | Nama Worker di `wrangler.jsonc` tidak cocok | ✅ **TERTUTUP** | §10.18.1e(c) |
+| G9 | Repo produksi berbeda | ✅ **TERJAWAB** (`PICBE/mushola`, instalasi terpisah) | §10.18.1e |
+| G10 | Status migrasi di repo produksi | ➖ **TIDAK RELEVAN** (instalasi terpisah = data baru) | §10.18.1e(b) |
+| G11 | **Worker `amanah-community` belum pernah di-deploy** | ❌ **BELUM** | baru di Paket R |
+| G12 | **Data awal instalasi baru belum ada** (organisasi/admin/tahun ajaran pertama) | ❌ **BELUM** | baru di Paket R |
+| G13 | **`deploy:preview` memakai `--env preview` tanpa `env.*`** → berpotensi men-deploy ke Worker produksi `amanah-community` | ❌ **BELUM DIVERIFIKASI** | §10.18.1c(b) |
+
+G2, G3, G5, dan G6 **tidak berubah** pada paket ini.
+
+#### 10.19.5 Butir kontradiksi README dihapus dari berkas A
+
+Berkas A sebelumnya memuat daftar **dua** kontradiksi deploy. Butir kedua —
+"`README.md` baris 102 menulis deploy belum pernah dilakukan, sedangkan aplikasi
+berjalan di `mushola.qiqinas.workers.dev`" — **dihapus** dari berkas A pada
+paket ini.
+
+Alasannya: bukan lagi kontradiksi. Kedua pernyataan itu benar sekaligus.
+`README.md` berbicara tentang **repo ini**, dan repo ini memang belum pernah
+men-deploy aplikasinya; sementara aplikasi di alamat tersebut berjalan dari
+**`PICBE/mushola`**, repo lain. Yang tadinya tampak bertentangan ternyata dua
+fakta tentang dua hal berbeda.
+
+Yang **tetap** sebagai kontradiksi adalah butir pertama: `deploy:preview`
+memakai `--env preview` tanpa bagian `env.*` di `wrangler.jsonc`. Daftar di
+berkas A kini tunggal, dan judulnya sudah menyebut "kontradiksi" dalam bentuk
+tunggal.
+
+Di berkas A, penghapusan itu diganti satu baris penunjuk ke §10.18.1b, karena
+penghapusan itu membuang fakta (adanya perbedaan antara README dan kenyataan)
+yang tidak tercatat di tempat lain dengan kalimat sejelas itu.
+
+#### 10.19.6 ATURAN TETAP — berlaku mulai Paket R
+
+Dua aturan ini mengikat paket-paket berikutnya:
+
+1. **Berkas A ditulis ulang setiap paket.** Butir yang terbukti salah
+   **DIHAPUS**, bukan diberi penanda. Jejaknya hidup di lampiran append-only.
+   Satu baris penunjuk hanya dipakai bila penghapusan itu menghilangkan fakta
+   yang tidak tercatat di lampiran.
+2. **Lampiran bersifat append-only.** Koreksi selalu berupa **sisipan** bertanda
+   **"DIBATALKAN oleh §…"**; baris lama tidak ditimpa dan tidak dihapus.
+
+#### 10.19.7 Blocker tersisa setelah Paket R
+
+1. **G2** — resolusi `public/sw.js` (`amanah-v27`) belum disetujui.
+2. **G3** — utang e2e 15–16 berkas belum dijadwalkan sebagai workflow terpisah.
+3. **G5** — CI belum pernah berjalan pada kode ini; hijau pada hasil merge
+   gabungan belum ada.
+
+> Catatan untuk butir 3 (G5) saja — butir 1, 2, 4-9 tidak terpengaruh:
+> DIBATALKAN oleh §10.19.1: G5 'CI belum pernah berjalan' tidak berlaku. CI sudah sukses
+>  pada PR #1 (run 51261417587, 1m16s) dan PR #2 (run 51262331862, 445/445, 19/19 pendidikan),
+>  per keterangan pemilik. Yang belum: CI pada hasil merge, dan CI setelah deploy Worker.
+4. **G11** — Worker `amanah-community` belum pernah di-deploy: belum ada deploy
+   pertama untuk instalasi baru.
+5. **G12** — data awal instalasi baru belum ada (organisasi, admin, tahun ajaran
+   pertama).
+6. **G13** — `deploy:preview` berpotensi men-deploy ke Worker produksi
+   `amanah-community`; skrip itu tidak boleh dijalankan sebelum diputuskan.
+7. `0038` pada DB nyata belum terpenuhi (prasyarat 5 butir).
+8. Lubang `B6c` ditunda menunggu API (`R6`).
+9. C2 (merge vs rebase) masih terbuka — rekomendasi tetap **merge**.
+
+#### 10.19.8 Status pohon kerja setelah Paket R
+
+Pohon induk **bersih (0 baris)**. Pohon anak memuat **2 berkas `M`**, keduanya
+dokumen: `docs/checklist-rilis-dan-roadmap-koordinasi.md` (bagian `10.19` ini)
+dan `docs/status-rilis-amanah.md`. Tidak ada berkas kode yang disentuh, tidak
+ada merge, deploy, rebase, amend, atau push ke `main`.
+
+#### 10.19.9 BUKTI CI — DENGAN ATRIBUSI (koreksi G5)
+
+> **Catatan penomoran.** Pemilik meminta bagian ini bernomor `§10.19.1`, tetapi
+> `10.19.1` sudah dipakai oleh "Keputusan: instalasi terpisah" di atas. Karena
+> lampiran ini append-only, nomor lama tidak boleh ditimpa; bagian ini ditulis
+> sebagai `10.19.9`. **Penanda koreksi G5 di §10.19.7 yang menyebut "§10.19.1"
+> merujuk ke bagian ini.**
+
+**Status atribusi: seluruh angka di bagian ini adalah KETERANGAN PEMILIK, belum
+diverifikasi ulang oleh Agent.** Agent tidak menjalankan `gh run view` dan tidak
+menjalankan `npm test` pada paket ini; kedua hal itu dilarang pada batas keras
+Paket R. Angka ini dicatat karena pemilik menyatakannya, bukan karena Agent
+mengukurnya sendiri.
+
+| Run | PR | Hasil | Durasi | Atribusi |
+|---|---|---|---|---|
+| `51261417587` | PR #1 | success | 1m16s | keterangan pemilik |
+| `51262331862` | PR #2 | success — 445/445, termasuk 19/19 pendidikan | — | keterangan pemilik |
+
+**Yang sudah berlaku karena keterangan itu:** klaim "CI belum pernah berjalan
+pada kode ini" **tidak berlaku lagi** dan sudah dikoreksi di berkas A (gerbang 3,
+tabel status lintas modul, dan blocker §2 butir 2).
+
+**Yang tetap belum, dan tidak berubah oleh keterangan itu:**
+1. **CI pada hasil merge kedua PR** — belum pernah dijalankan.
+2. **CI pada Worker `amanah-community` setelah deploy** — belum pernah dijalankan,
+   karena deploynya sendiri belum pernah terjadi (G11).
+
+#### 10.19.10 Angka 383 — catatan manual, BUKAN bukti CI
+
+Angka **383** yang muncul di `MEMORIA.md` baris **184** dan **192** adalah hasil
+**`npm test` MANUAL** di worktree `.local/wt-ui-buku-kas`: **383 tes, 49 suite**.
+Itu catatan kerja manual, **bukan bukti CI**, dan **tidak boleh dipakai di dokumen
+rilis** sebagai angka kelulusan. `MEMORIA.md` tidak diubah oleh paket ini.
+
+Pembedaan yang wajib dipegang:
+
+| Jenis bukti | Angka | Sumber | Boleh dipakai di dokumen rilis? |
+|---|---|---|---|
+| **TERVERIFIKASI CI** | 19/19 pendidikan (bagian dari 445/445) | run `51262331862`, keterangan pemilik | ✅ ya, dengan atribusi |
+| Catatan manual | 383 tes / 49 suite | `MEMORIA.md` baris 184/192, `npm test` di `wt-ui-buku-kas` | ❌ tidak |
+
+Konsekuensinya: berkas A **tidak memuat** angka 383 maupun 445 sebagai klaim
+kelulusan; ia hanya menyatakan **status** CI (sudah sukses pada kedua PR, belum
+pada hasil merge dan belum setelah deploy), sesuai keputusan paket ini.
+
+#### 10.19.11 Angka baris lampiran — SNAPSHOT, bukan nilai terpelihara
+
+Angka "Lampiran (berkas B) … baris" di berkas A adalah **SNAPSHOT pada saat
+paket ditulis**, bukan nilai yang dipelihara dari paket ke paket.
+
+Angka itu **berubah setiap kali lampiran menerima sisipan**. Karena itu koreksi
+berulang **tidak diperlukan**, kecuali angka tersebut dipakai untuk mengambil
+keputusan. Memperbaruinya setiap paket adalah pekerjaan yang hasilnya sudah basi
+begitu paket berikutnya menyisipkan satu blok.
+
+**Riwayat koreksi angka ini** (dicatat agar polanya terlihat dan tidak diulang):
+
+| Urutan | Nilai | Keadaan |
+|---|---|---|
+| 1 | **1.878** | sebelum `10.18` |
+| 2 | **2.023** | setelah `10.18` |
+| 3 | **2.573** | setelah beberapa sisipan `10.18` |
+| 4 | **2.657** | ditulis mendahului pengukuran akhir — **bukan** keluaran `wc -l` |
+| 5 | **2.625** | `wc -l` pada titik antara, sebelum `10.19` |
+| 6 | **2.746** | setelah `10.19` selesai |
+| 7 | **2.801** | setelah rujukan silang §10.19.1 dan penanda G5 |
+
+Pola yang terlihat: nilai eksak di berkas A **selalu** ketinggalan satu paket.
+Butir 4 adalah contoh paling jelas — angka ditulis sebelum diukur, lalu harus
+dikoreksi.
+
+**USULAN untuk paket dokumen berikutnya (BELUM dilakukan, sengaja):**
+pertimbangkan mengganti angka eksak dengan formulasi yang tidak basi, misalnya
+**"lihat `wc -l`"**, atau menghapus kolomnya sama sekali. Keputusan tetap di
+pemilik; paket ini hanya mencatat usulannya.
+
+> DIEKSEKUSI pada Paket R: field ukuran lampiran di berkas A kini memakai formulasi non-eksak
+>  ('lihat wc -l'). Kalimat 'USULAN saja — belum dilakukan' di atas tidak lagi berlaku.
+>  Angka eksak tidak lagi disimpan di berkas A; riwayat koreksinya tetap tercatat di bagian ini.
+

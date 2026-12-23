@@ -4,8 +4,51 @@
 Riwayat lengkap, bukti perintah, dan tabel perbandingan ada di lampiran:
 **`docs/checklist-rilis-dan-roadmap-koordinasi.md`** (append-only).
 
-Terakhir ditulis: **2026-12-23** (Paket L).
-Basis pembacaan: `feat/finance-module` @ `76a8a85` + WIP belum di-commit.
+Terakhir ditulis: **2026-12-23** (Paket Q — aditif; bagian 1–6 tidak ditulis ulang).
+Basis pembacaan: `feat/finance-module` @ `518d1f3`, `feat/ui-buku-kas` @ `6fedc3c`,
+`origin/main` @ `a560069`. Kedua pohon kerja **bersih** saat Paket Q ditulis.
+> Aplikasi yang berjalan di mushola.qiqinas.workers.dev berasal dari REPO BERBEDA. Lihat paragraf pembuka.
+
+---
+
+## 0. Peringatan pembuka — tiga domain, dua repo, satu instalasi baru
+
+Keputusan pemilik (Paket R, lampiran `10.18.1e`): **`amanah-community` dijalankan
+sebagai instalasi terpisah, bukan pengganti `mushola`.** Karena itu ada **tiga
+domain** yang harus dibedakan, dan mencampurnya adalah sumber kesalahpahaman
+utama di dokumen ini:
+
+| Domain | Apa itu | Sumbernya | Cara deploy | Status |
+|---|---|---|---|---|
+| **(a) `amanah-community.com`** | **Landing page** — bukan aplikasi | `site/` di **repo ini** | **Cloudflare Pages** (check `Cloudflare Pages` membangun ini) | ✅ **berjalan** |
+| **(b) `mushola.qiqinas.workers.dev`** | **Aplikasi** yang dipakai pengguna sekarang | **`PICBE/mushola`** — repo **BERBEDA** | Worker, deploy **manual** | ✅ **berjalan** |
+| **(c) Worker `amanah-community`** | Aplikasi dari **repo ini** — instalasi baru, data baru | repo ini | `npm run deploy` | ❌ **BELUM PERNAH DI-DEPLOY** |
+
+Isi, versi, dan keadaan `PICBE/mushola` **tidak disimpulkan** di dokumen ini dan
+tidak diaudit.
+
+Akibatnya, hal berikut berlaku dan harus dibaca sebelum angka apa pun di bawah:
+
+1. **Merge PR #1 dan PR #2 TIDAK mengubah aplikasi yang berjalan.** Menggabungkan
+   `feat/finance-module` dan `feat/ui-buku-kas` ke `main` tidak menyentuh
+   aplikasi di `mushola.qiqinas.workers.dev`. Yang dibangun oleh merge adalah
+   kode untuk domain (c), yang belum pernah di-deploy.
+2. **Seluruh verifikasi sejak Paket C memvalidasi kode yang belum pernah
+   melayani pengguna** — termasuk 19/19 uji skema pendidikan, seluruh
+   `node --test` manual di `:memory:`, dan simulasi merge dua tahap. Semua itu
+   bernilai sebagai **fondasi**, **bukan bukti kesiapan rilis** aplikasi yang
+   berjalan.
+3. **Rencana rilis berdiri sendiri untuk instalasi baru:** bukan "merge lalu
+   deploy" ke `mushola` — `mushola` tidak disentuh sama sekali — melainkan
+   menyiapkan **deploy pertama Worker `amanah-community`** dan **data awal**
+   instalasi baru.
+
+> **Dibatalkan:** butir "state produksi tidak terlacak" dan "repo produksi tidak
+> diketahui" dibatalkan oleh §10.18.1e (keputusan instalasi terpisah). Keduanya
+> sudah terjawab dan tidak boleh dikutip lagi.
+
+Rincian dan buktinya ada di lampiran `10.18.1c` (risiko `--env preview`) dan
+`10.18.1e` (keputusan arsitektur).
 
 ---
 
@@ -34,7 +77,7 @@ menunggu pemilik.
 | Skema migrasi `0019`–`0037` | **SELESAI TERVERIFIKASI** di `:memory:` (bukan di DB nyata) |
 | `0038` pada DB nyata | **BELUM** — prasyarat 5 butir belum dipenuhi |
 | Uji skema `0038` (`education-schema.test.js`) | **19/19 lulus, exit 0** — **manual**, di `:memory:`, **bukan oleh CI** |
-| CI (GitHub Actions) | **BELUM DIVERIFIKASI** — workflow ada di `origin/main`, belum pernah menyentuh kode finance maupun inventaris |
+| CI (GitHub Actions) | **SEBAGIAN** — CI **sudah sukses** pada PR #1 dan PR #2. Yang belum: CI pada hasil merge kedua PR, dan CI pada Worker `amanah-community` setelah deploy |
 | E2E penuh (`jalankan-semua.mjs`) | **DIBLOKIR** — sembilan skrip membuka `.local/dev.sqlite` langsung |
 | Sesi/token | **BELUM** — masih `localStorage`, belum `HttpOnly` |
 
@@ -44,11 +87,11 @@ menunggu pemilik.
 
 1. **WIP belum di-commit.** Seluruh hasil sejak Paket C hanya ada di pohon
    kerja. Satu reset yang salah menghapus semua. Ini blocker nomor satu.
-2. **5 commit lokal belum pernah melewati CI.** `.github/workflows/test.yml`
-   datang bersama 3 commit `origin/main`; pada `feat/finance-module` berkas itu
-   **tidak ada** (`.github/` tidak terlacak di HEAD). Lima commit lokal itu
-   belum pernah melewati workflow tersebut, bahkan sekali. Hasil CI:
-   **BELUM DIVERIFIKASI** sampai push sungguhan dijalankan.
+2. **CI sukses pada kedua PR, tetapi belum pada hasil merge.** CI
+   **sudah berjalan dan sukses** pada PR #1 dan PR #2. Yang **belum**:
+   CI pada **hasil merge kedua PR**, dan CI pada Worker `amanah-community`
+   **setelah deploy**. Dua jalur itu belum pernah dijalankan, jadi belum ada
+   bukti hijau untuk keduanya.
 3. **`0038` + `education-schema.test.js` + dokumen hanya di `wt-ui-buku-kas`,
    untracked.** Tidak ada di checkout utama, tidak terlihat oleh commit mana pun
    di `feat/finance-module`.
@@ -93,10 +136,36 @@ Wajib lulus **berurutan**. Tidak boleh ada gerbang yang dilewati.
 |---|---|---|
 | 1 | **Backup** terverifikasi (arsip + sha256 cocok) | ✅ ada: `/tmp/amanah-wip-20261223.tar.gz`, 101.986 byte, `390870ad…` |
 | 2 | **Review migrasi** `0019`–`0038` sebagai rangkaian berurutan | ❌ belum |
-| 3 | **CI belum terverifikasi — belum pernah berjalan pada kode ini** | ❌ **BELUM**. Lima commit lokal tidak mengandung `.github/workflows/test.yml`; berkas itu hanya ada di `origin/main`. Uji 19/19 hijau dijalankan **manual** di `:memory:`, **bukan oleh CI**. CI akan menyentuh kode ini untuk **pertama kali** setelah push sungguhan. Sampai itu terjadi, statusnya **BELUM DIVERIFIKASI** — bukan hijau |
+| 3 | **CI sudah berjalan pada kedua PR dan sukses; BELUM pada hasil merge kedua PR, dan BELUM pada Worker `amanah-community` setelah deploy** | ⚠️ **SEBAGIAN**. CI sukses pada PR #1 dan PR #2 — itu bukan lagi pertanyaan. Yang **belum**: CI pada hasil merge kedua PR, dan CI pada Worker `amanah-community` setelah deploy. Keduanya belum pernah dijalankan |
 | 4 | **CI hijau** pada commit hasil integrasi | ❌ belum pernah dijalankan |
-| 5 | **Preview** (jalankan di lingkungan pratinjau) | ❌ belum |
+| 5 | **Preview** (jalankan di lingkungan pratinjau) | ❌ belum — dan skrip `deploy:preview` menunjuk `--env preview` yang **tidak ada** di `wrangler.jsonc` (lihat catatan kontradiksi di bawah) |
 | 6 | **Persetujuan produksi** dari pemilik | ❌ belum |
+| 7 | **Mekanisme deploy**: deploy manual (`npm run deploy`); merge ke `main` **TIDAK** men-deploy aplikasi | ❌ belum siap. Bukti: `"deploy": "wrangler deploy"` + `deploy:preview` di `package.json`, `wrangler` 4.176.0, README baris 93–99, tidak ada workflow deploy, `environments` total_count **0**, `deployments` kosong. Check `Cloudflare Pages` **sudah terjelaskan**: ia membangun landing page (`site/`), bukan aplikasi (lampiran `10.18.1b`) |
+| 8 | **Utang e2e**: 15–16 berkas tidak tercakup CI | ❌ belum dijadwalkan. Glob `"test": "node --test \"tests/**/*.test.js\""` tidak menyentuh satu pun berkas `.mjs`; **nol** e2e pernah jalan. Lihat lampiran `10.18.5` |
+| 9 | **Worker `amanah-community` belum pernah di-deploy** — instalasi baru belum punya deploy pertama | ❌ **BELUM** |
+| 10 | **Data awal instalasi baru belum ada** — organisasi, admin, dan tahun ajaran pertama belum diisi | ❌ **BELUM** |
+
+**Fakta domain** (rincian di `## 0` dan lampiran `10.18.1e`):
+**`amanah-community.com` = landing page (Cloudflare Pages), bukan aplikasi.**
+Aplikasi hanya ada di dua tempat: `mushola.qiqinas.workers.dev` (dari
+`PICBE/mushola`, repo berbeda) dan Worker `amanah-community` (repo ini, **belum
+pernah di-deploy**).
+
+**Catatan risiko `--env preview`** (rincian di lampiran `10.18.1c` butir b):
+`deploy:preview` memakai `--env preview` padahal `wrangler.jsonc` **tidak punya
+bagian `env.*`**. Tanpa bagian itu `wrangler` memakai konfigurasi top-level —
+yaitu konfigurasi produksi — sehingga skrip berlabel pratinjau **berpotensi
+men-deploy ke Worker produksi `amanah-community`**, bukan ke lingkungan
+pratinjau. Perintah itu belum pernah dijalankan dan tidak boleh dijalankan
+sampai pemilik memutuskan.
+
+**Kontradiksi deploy yang belum dijawab pemilik** (rincian di lampiran
+`10.18.2`):
+1. `deploy:preview` memakai `--env preview`, padahal `wrangler.jsonc` **tidak
+   punya bagian `env.*`** dan riwayat membuktikan bagian itu tidak pernah ada.
+
+Butir kontradiksi README vs aplikasi berjalan dihapus — terjelaskan di §10.18.1b
+(deploy manual; aplikasi berjalan dari PICBE/mushola).
 
 Catatan gerbang 1: arsip berada di `/tmp`, **di luar repo**, dan **bukan
 pengganti commit**. Bila lingkungan direset, arsip hilang.
@@ -107,7 +176,7 @@ pengganti commit**. Bila lingkungan direset, arsip hilang.
 
 | Ukuran | Nilai |
 |---|---|
-| `git rev-list --left-right --count origin/main...feat/finance-module` | **3** (hanya remote) / **5** (hanya lokal) |
+| `git rev-list --left-right --count origin/main...feat/finance-module` | **3** (hanya remote) / **9** (hanya lokal) — dikoreksi pada Paket Q; angka lama 3 / 5 sudah basi |
 | Merge-base | `d96e23306bd683ff24c36964e29efeb761ab5066` |
 | Uji merge (`git merge-tree --write-tree`) | **bersih, nol konflik** |
 | Permukaan konflik prospektif | 3 berkas `site/*` — blob **identik** di kedua sisi |
@@ -115,10 +184,9 @@ pengganti commit**. Bila lingkungan direset, arsip hilang.
 | Tabrakan nomor migrasi | **tidak ada**; `0038` bebas di kedua sisi |
 | `0036` / `0037` di `origin/main` | **tidak ada** — hanya di sisi lokal |
 | **Jumlah worktree** | **4** — `amanah-Community` (utama, `feat/finance-module` @ `76a8a85`), `wt-audit-finance` (detached), `wt-sponsor-display` (`feat/sponsor-display`), `wt-ui-buku-kas` (`feat/ui-buku-kas`). Angka 11 pada `10.1` lampiran adalah riwayat pra-`10.14`, bukan keadaan kini |
-| WIP checkout utama | 16 `M` + 7 `??` |
-| WIP `wt-ui-buku-kas` | **19 `M` + 9 `??`** (termasuk `0038`, `inventory-ui.js`, dan `docs/status-rilis-amanah.md`) |
+| WIP kedua pohon | **pohon induk bersih (0 baris); pohon anak 2 berkas M** (dokumen Paket Q/R) |
 | `sw.js` `VERSION` | utama `amanah-v26`; `wt-ui-buku-kas` `amanah-v27` |
-| Lampiran (berkas B) | **2.023 baris** |
+| Lampiran (berkas B) | lihat `wc -l docs/checklist-rilis-dan-roadmap-koordinasi.md` (berubah setiap paket) |
 
 ---
 
@@ -133,4 +201,5 @@ tidak boleh dipangkas, ia append-only.
 ---
 
 **Riwayat lengkap:** `docs/checklist-rilis-dan-roadmap-koordinasi.md`,
-bagian `## 10.15` (Paket J), `## 10.16` (Paket K), dan `## 10.17` (Paket L).
+bagian `## 10.15` (Paket J), `## 10.16` (Paket K), `## 10.17` (Paket L),
+`## 10.18` (Paket Q), dan `## 10.19` (Paket R).
