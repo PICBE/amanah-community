@@ -1574,6 +1574,10 @@ async function handleApiRequest(request, env, url, ctx) {
 
         const accounts = financeService.listAccounts({
           organizationId: guard.context.organizationId,
+          // Akun kas selalu milik satu unit. Menyaring dengan unit konteks
+          // membuat saldo yang ditampilkan hanya berisi kas yang boleh dilihat
+          // pemegang izin unit itu, bukan kas seluruh yayasan.
+          unitId: guard.context.unitId || null,
           includeInactive: url.searchParams.get('include_inactive') === 'true'
         });
         return jsonResponse({ success: true, data: { accounts } }, 200, baseHeaders);
@@ -1722,10 +1726,16 @@ async function handleApiRequest(request, env, url, ctx) {
           // diperiksa adalah izin unit itu, bukan izin seluruh organisasi.
           unitId: guard.context.unitId,
           accountId: url.searchParams.get('account_id') || url.searchParams.get('accountId') || null,
+          categoryId: url.searchParams.get('category_id') || url.searchParams.get('categoryId') || null,
+          direction: url.searchParams.get('direction') || null,
           status: rawStatus.length > 0 ? rawStatus : null,
           start: url.searchParams.get('start') || null,
           end: url.searchParams.get('end') || null,
-          limit: url.searchParams.get('limit') || undefined
+          limit: url.searchParams.get('limit') || undefined,
+          // Halaman berikutnya: `offset` diteruskan apa adanya; layanan yang
+          // menjepitnya ke 0 ke atas, jadi klien tidak bisa memakai angka
+          // negatif untuk "tidak sengaja" kembali ke halaman pertama.
+          offset: url.searchParams.get('offset') || undefined
         });
         return jsonResponse({ success: true, data: { transactions } }, 200, baseHeaders);
       }
