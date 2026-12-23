@@ -446,6 +446,82 @@ Lulusnya tingkat 1 **bukan** izin untuk menjalankan tingkat 2.
 
 ---
 
+## U1.12 Koreksi penamaan tingkatan — devnet / live testnet / mainnet
+
+Bagian ini **menggantikan penamaan** pada U1.11. Isi teknisnya tidak berubah;
+hanya nama tingkatnya yang disesuaikan dengan istilah resmi proyek.
+
+### (a) Penamaan resmi dan pemetaan teknis
+
+| Nama resmi | Istilah teknis | Alat |
+| --- | --- | --- |
+| **devnet** | lokal | `wrangler dev` + D1 `--local` (`.wrangler/state`) |
+| **live testnet** | staging publik | blok `env.staging` + D1 terpisah, `--remote` |
+| **mainnet** | produksi | konfigurasi top-level `wrangler.jsonc` |
+
+Istilah "TINGKAT 1/2/3" pada U1.11 tetap berlaku sebagai nomor urut; nama
+resminya mengikuti tabel di atas.
+
+### (b) VPS — DITOLAK
+
+Kode ini spesifik Workers dan tidak dapat dipindah ke VPS tanpa penulisan ulang:
+
+- `D1DatabaseAdapter` (pengganti D1 di VPS butuh shim sendiri);
+- binding `ASSETS` (penyaji aset statis harus diganti);
+- `triggers.crons` (penjadwal harus diganti proses cron terpisah);
+- `workers/index.js` (entry `fetch`/`scheduled`, bukan server Node biasa).
+
+Porting berarti: shim D1, penyaji aset, pengganti cron, **dan** runtime kedua yang
+harus diuji terpisah. Manfaatnya **nol** karena Cloudflare sudah memberi URL
+staging publik gratis. VPS juga menambah biaya dan permukaan serangan yang tidak
+perlu.
+
+### (c) Sandbox — `wrangler versions upload --preview-alias`
+
+`wrangler versions upload --preview-alias` memberi URL per-versi, **tetapi
+berbagi binding yang sama** (termasuk D1) kecuali di-override. Karena itu ia
+**tidak** dipakai sebagai pengganti isolasi data: `env.staging` dengan D1
+terpisah tetap yang dipilih untuk isolasi data yang sebenarnya. `--preview-alias`
+hanya berguna untuk pratinjau UI cepat, bukan pengujian yang menyentuh data.
+
+### (d) `wrangler dev --remote` — tingkat antara
+
+`wrangler dev --remote` menjalankan kode di edge Cloudflare dengan **binding
+nyata** (D1 sungguhan) tanpa deploy permanen. Berguna untuk memastikan perilaku
+yang hanya muncul di runtime Cloudflare. **Peringatan:** karena binding-nya nyata,
+perintah ini dapat menulis ke D1 sungguhan. Karena itu ia diperlakukan setara
+live testnet, bukan setara devnet: butuh persetujuan dan hanya boleh menunjuk D1
+staging.
+
+### (e) Tiga batasan live testnet
+
+1. **Kuota bersama satu akun.** Kuota Cloudflare berlaku untuk **satu akun** dan
+   dipakai bersama oleh devnet `--remote`, live testnet, dan mainnet — **bukan
+   jatah per komunitas**. Rujukan: *blueprint v2.1 §3 (Visi dan Model Platform) —
+   dokumen eksternal, tidak berada di repo*. Angka kuota konkret **tidak**
+   dicantumkan di sini karena harus diverifikasi pemilik dari dasbor Cloudflare
+   sebelum eksekusi.
+2. **Live testnet tidak boleh memuat data nyata.** Hanya data sintetis. Alasannya
+   konkret: aplikasi ini mengelola **data anak** (santri, wali, absensi, nilai)
+   dan **kas komunitas**. Mengunggah data nyata ke URL publik untuk keperluan uji
+   adalah pelanggaran privasi, bukan sekadar risiko teknis.
+3. **URL `*.workers.dev` bersifat publik.** Siapa pun yang mengetahui URL dapat
+   membukanya. Bila tidak boleh ditemukan: gerbangi dengan **Cloudflare Access**,
+   atau **matikan** deployment setelah pengujian selesai.
+
+### (f) Gerbang per tingkat
+
+| Tingkat | Syarat untuk menjalankan |
+| --- | --- |
+| devnet | persetujuan pemilik |
+| live testnet | persetujuan **terpisah** + `wrangler login` dijalankan **pemilik sendiri** |
+| mainnet | **hanya setelah devnet dan live testnet lulus**, ditambah persetujuan eksplisit, backup D1, dan kriteria rollback bagian (g) |
+
+Agent tidak menerima, menampilkan, atau menyimpan token/secret. Bila sebuah
+perintah meminta login: **BERHENTI** dan laporkan.
+
+---
+
 ## Blocker tersisa sebelum deploy bisa dieksekusi
 
 1. `database_id` tiruan di `wrangler.jsonc` (TEMUAN 1) — butuh perubahan berkas
