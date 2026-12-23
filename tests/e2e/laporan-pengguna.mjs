@@ -78,12 +78,12 @@ async function daftarDanMasuk(page, email, nama) {
   );
 }
 
-/** Beri/ganti peran platform lewat DB lokal (server dev memegang file yang sama). */
+/** Beri/ganti peran platform lewat DB uji disposable milik run ini. */
 async function beriPeran(email, peran) {
   for (let i = 0; i < 10; i++) {
     let db;
     try {
-      db = new DatabaseSync('.local/dev.sqlite');
+      db = new DatabaseSync(srv.dbFile);
       db.exec('PRAGMA busy_timeout = 3000;');
       const user = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
       if (!user) throw new Error('pengguna belum tersimpan');
@@ -103,7 +103,7 @@ async function cabutPeran(email) {
   for (let i = 0; i < 10; i++) {
     let db;
     try {
-      db = new DatabaseSync('.local/dev.sqlite');
+      db = new DatabaseSync(srv.dbFile);
       db.exec('PRAGMA busy_timeout = 3000;');
       const user = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
       if (!user) throw new Error('pengguna belum tersimpan');

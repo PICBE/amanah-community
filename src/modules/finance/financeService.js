@@ -485,12 +485,23 @@ export class FinanceService {
   listTransactions({
     organizationId,
     accountId = null,
+    categoryId = null,
     unitId = null,
     status = null,
+    direction = null,
     start = null,
     end = null,
-    limit = MAX_ROWS
+    limit = MAX_ROWS,
+    offset = 0
   }) {
+    // `direction` menyaring jenis mutasi: IN, OUT, atau TRANSFER. TRANSFER
+    // bukan arah kelima — ia nilai `direction` yang sah di skema, dipakai untuk
+    // perpindahan antar pos yang tidak mengubah total kas.
+    if (direction !== null && direction !== undefined) {
+      if (!['IN', 'OUT', 'TRANSFER'].includes(direction)) {
+        throw new FinanceError('Jenis transaksi harus IN, OUT, atau TRANSFER', 400, 'INVALID_DIRECTION');
+      }
+    }
     const statuses = status === null || status === undefined
       ? null
       : (Array.isArray(status) ? status : [status]);
@@ -527,22 +538,30 @@ export class FinanceService {
       LEFT JOIN finance_categories c ON c.id = t.category_id
       WHERE t.organization_id = ?
         AND (? IS NULL OR t.account_id = ?)
+        AND (? IS NULL OR t.category_id = ?)
+        AND (? IS NULL OR t.direction = ?)
         AND (? IS NULL OR t.unit_id = ?)
         AND (? IS NULL OR t.occurred_on >= ?)
         AND (? IS NULL OR t.occurred_on <= ?)
         ${statusPlaceholders ? `AND t.status IN (${statusPlaceholders})` : ''}
       ORDER BY t.occurred_on DESC, t.created_at DESC
-      LIMIT ?
+      LIMIT ? OFFSET ?
     `;
 
     const params = [
       organizationId,
       accountId, accountId,
+      categoryId, categoryId,
+      direction ?? null, direction ?? null,
       unitId, unitId,
       from, from,
       to, to,
       ...(statusPlaceholders ? statuses : []),
-      Math.min(Math.max(Number(limit) || MAX_ROWS, 1), MAX_ROWS)
+      Math.min(Math.max(Number(limit) || MAX_ROWS, 1), MAX_ROWS),
+      // `offset` dijepit ke 0: D1 menerima angka negatif tetapi OFFSET negatif
+      // berarti "tanpa offset" di SQLite, dan diam-diam mengembalikan halaman
+      // pertama saat pemanggil mengharapkan halaman lain.
+      Math.max(Number(offset) || 0, 0)
     ];
 
     const rows = this.db.prepare(sql).bind(...params).all().results || [];
@@ -571,42 +590,82 @@ export class FinanceService {
   }
 
   /**
-   * Daftar akun kas. Saldo TIDAK disertakan: ia harus dihitung per rentang
-   * tanggal (`openingBalance` + `totalsInRange`), bukan disimpan di baris akun.
+   * Daftar akun kas beserta saldo terkini.
+   *
+   * Saldo TIDAK dibaca dari kolom tersimpan — tidak ada kolom seperti itu, dan
+   * sengaja tidak dibuat: saldo adalah turunan. Ia dihitung dari
+   * `opening_balance` + seluruh transaksi `APPROVED` (IN menambah, OUT
+   * mengurangi). `DRAFT`, `PENDING`, `REJECTED`, dan `VOID` tidak pernah ikut:
+   * mengabaikan status adalah cara paling mudah membuat uang yang belum
+   * disetujui tampak sudah ada di kas.
+   *
+   * TRANSFER juga tidak dijumlahkan. Skema menyimpannya sebagai mutasi pada
+   * dua akun, sehingga menghitungnya per akun akan mengurangi satu pos tanpa
+   * menambah pos lain; saldo per akun karena itu dihitung dari IN/OUT saja dan
+   * rekonsiliasi transfer dilakukan di laporan, bukan di sini.
    */
-  listAccounts({ organizationId, includeInactive = false, limit = MAX_ROWS }) {
+  listAccounts({ organizationId, unitId = null, includeInactive = false, limit = MAX_ROWS }) {
     const rows = this.db.prepare(`
-      SELECT id, unit_id, code, name, account_type, fund_restriction, fund_purpose,
-             bank_name, account_number, opening_balance, is_active, created_at, updated_at
-      FROM finance_accounts
-      WHERE organization_id = ?
-        AND (? = 1 OR is_active = 1)
-      ORDER BY code ASC
+      SELECT a.id, a.unit_id, a.code, a.name, a.account_type, a.fund_restriction,
+             a.fund_purpose, a.bank_name, a.account_number, a.opening_balance,
+             a.is_active, a.created_at, a.updated_at,
+             COALESCE(mut.net, 0) AS movement
+      FROM finance_accounts a
+      LEFT JOIN (
+        SELECT account_id,
+               SUM(CASE WHEN direction = 'IN'  THEN amount
+                        WHEN direction = 'OUT' THEN -amount
+                        ELSE 0 END) AS net
+        FROM finance_transactions
+        WHERE organization_id = ?
+          AND status = 'APPROVED'
+          AND direction IN ('IN', 'OUT')
+        GROUP BY account_id
+      ) mut ON mut.account_id = a.id
+      WHERE a.organization_id = ?
+        AND (? IS NULL OR a.unit_id = ?)
+        AND (? = 1 OR a.is_active = 1)
+      ORDER BY a.code ASC
       LIMIT ?
     `).bind(
       organizationId,
+      organizationId,
+      unitId, unitId,
       includeInactive ? 1 : 0,
       Math.min(Math.max(Number(limit) || MAX_ROWS, 1), MAX_ROWS)
     ).all().results || [];
 
-    return rows.map((r) => ({
-      id: r.id,
-      unitId: r.unit_id,
-      code: r.code,
-      name: r.name,
-      accountType: r.account_type,
-      fundRestriction: r.fund_restriction,
-      fundPurpose: r.fund_purpose,
-      bankName: r.bank_name,
-      accountNumber: r.account_number,
-      openingBalance: Number(r.opening_balance || 0),
-      isActive: Number(r.is_active) === 1,
-      createdAt: r.created_at,
-      updatedAt: r.updated_at
-    }));
+    return rows.map((r) => {
+      const opening = Number(r.opening_balance || 0);
+      return {
+        id: r.id,
+        unitId: r.unit_id,
+        code: r.code,
+        name: r.name,
+        accountType: r.account_type,
+        fundRestriction: r.fund_restriction,
+        fundPurpose: r.fund_purpose,
+        bankName: r.bank_name,
+        accountNumber: r.account_number,
+        openingBalance: opening,
+        // Saldo terkini = saldo awal + mutasi APPROVED.
+        balance: opening + Number(r.movement || 0),
+        isActive: Number(r.is_active) === 1,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at
+      };
+    });
   }
 
-  /** Daftar kategori transaksi, dikelompokkan menurut arah (`direction`). */
+  /**
+   * Daftar kategori transaksi, dikelompokkan menurut arah (`direction`).
+   *
+   * Kategori hidup di TINGKAT ORGANISASI: tabel `finance_categories` (migrasi
+   * 0019) tidak punya kolom `unit_id`, jadi tidak ada `unitId` di sini dan
+   * sengaja tidak ditambahkan lewat subkueri. Semua unit dalam satu organisasi
+   * memakai daftar yang sama; kalau suatu saat kategori perlu dibatasi per
+   * unit, itu perubahan skema, bukan perubahan kueri.
+   */
   listCategories({ organizationId, direction = null, includeInactive = false, limit = MAX_ROWS }) {
     if (direction !== null && direction !== undefined && direction !== 'IN' && direction !== 'OUT') {
       throw new FinanceError('Arah kategori harus IN atau OUT', 400, 'INVALID_DIRECTION');
@@ -1039,19 +1098,38 @@ export class FinanceService {
     return this.getAccount({ organizationId, accountId: id });
   }
 
-  /** Satu akun kas (dipakai jawaban create/update dan rute detail). */
+  /**
+   * Satu akun kas (dipakai jawaban create/update dan rute detail).
+   *
+   * Saldonya dihitung dengan aturan yang sama seperti `listAccounts()`: saldo
+   * awal + mutasi APPROVED arah IN/OUT. Dua tempat yang menghitung saldo dengan
+   * aturan berbeda adalah sumber selisih yang paling sulit dilacak, jadi
+   * keduanya sengaja memakai bentuk kueri yang identik.
+   */
   getAccount({ organizationId, accountId }) {
     const r = this.db.prepare(`
-      SELECT id, unit_id, code, name, account_type, fund_restriction, fund_purpose,
-             bank_name, account_number, opening_balance, is_active, created_at, updated_at
-      FROM finance_accounts
-      WHERE organization_id = ? AND id = ?
+      SELECT a.id, a.unit_id, a.code, a.name, a.account_type, a.fund_restriction,
+             a.fund_purpose, a.bank_name, a.account_number, a.opening_balance,
+             a.is_active, a.created_at, a.updated_at,
+             COALESCE((
+               SELECT SUM(CASE WHEN t.direction = 'IN'  THEN t.amount
+                               WHEN t.direction = 'OUT' THEN -t.amount
+                               ELSE 0 END)
+               FROM finance_transactions t
+               WHERE t.account_id = a.id
+                 AND t.organization_id = a.organization_id
+                 AND t.status = 'APPROVED'
+                 AND t.direction IN ('IN', 'OUT')
+             ), 0) AS movement
+      FROM finance_accounts a
+      WHERE a.organization_id = ? AND a.id = ?
     `).bind(organizationId, accountId).first();
 
     // Akun organisasi lain dijawab "tidak ditemukan", bukan 403: keberadaannya
     // tidak boleh terbocorkan (aturan yang sama seperti periode).
     if (!r) throw new FinanceError('Akun tidak ditemukan', 404, 'ACCOUNT_NOT_FOUND');
 
+    const opening = Number(r.opening_balance || 0);
     return {
       id: r.id,
       unitId: r.unit_id,
@@ -1062,7 +1140,8 @@ export class FinanceService {
       fundPurpose: r.fund_purpose,
       bankName: r.bank_name,
       accountNumber: r.account_number,
-      openingBalance: Number(r.opening_balance || 0),
+      openingBalance: opening,
+      balance: opening + Number(r.movement || 0),
       isActive: Number(r.is_active) === 1,
       createdAt: r.created_at,
       updatedAt: r.updated_at

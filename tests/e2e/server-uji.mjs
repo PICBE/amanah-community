@@ -30,18 +30,107 @@
  *  - `matikan()` aman dipanggil berkali-kali; proses anak juga dibunuh lewat
  *    hook `exit` supaya uji yang gagal di tengah tidak meninggalkan server.
  *
- * Catatan: server dev memakai satu berkas DB (.local/dev.sqlite), jadi uji E2E
- * harus dijalankan berurutan, bukan paralel. Lihat jalankan-semua.mjs.
+ * Isolasi database (sejak P0):
+ *  - Setiap pemanggilan tanpa DB yang ditentukan mendapat berkas disposable
+ *    SENDIRI di `.local/uji/<nama>-<run-id>.sqlite`. Tidak ada uji yang
+ *    menyentuh `.local/dev.sqlite` milik pengembang.
+ *  - `run-id` dibuat sekali per proses (`DB_RUN_ID`), jadi semua subprocess
+ *    dalam satu run memakai berkas yang sama dan unik terhadap run lain.
+ *  - Kepemilikan eksplisit lewat `db.milik`:
+ *      'proses' → dibuat proses ini, boleh (dan harus) dihapusnya sendiri;
+ *      'runner' → DB bersama milik `jalankan-semua.mjs`, anak TIDAK PERNAH
+ *                 menghapusnya, sehingga skrip berikutnya masih menemukan data.
+ *  - `AMANAH_DB_FILE` yang diwariskan divalidasi `dbWarisan()`: wajib di dalam
+ *    `.local/uji/`, wajib `.sqlite`, menolak `.local/dev.sqlite`, menolak path
+ *    traversal dan jalur absolut di luar folder itu.
+ *  - Daftar sidecar yang dibersihkan ada di satu tempat (`AKHIRAN_DB`):
+ *    `''`, `-wal`, `-shm`, `-journal`.
+ *  - `matikan()` menunggu proses anak benar-benar keluar, baru menghapus, dan
+ *    hanya menghapus bila `db.milik === 'proses'`.
+ *  - `siapkanServer(baseUrl)` dengan URL eksplisit kini DITOLAK, karena itu
+ *    berarti menumpang server yang DB-nya tidak kita kendalikan. Setel
+ *    `AMANAH_IZINKAN_SERVER_LUAR=1` hanya bila memang sadar risikonya.
  */
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..');
 const DIR_NAVEGADOR = '/opt/hefesto/navegador';
+/** Satu-satunya direktori yang boleh berisi DB uji disposable. */
+const DIR_UJI = join(ROOT, '.local', 'uji');
+/** Berkas DB yang dipertahankan pengembang: tidak pernah dibuat/dibuka/dihapus. */
+const DB_TERLARANG = join(ROOT, '.local', 'dev.sqlite');
+/** Satu id per proses: semua subprocess run ini memakai DB yang sama. */
+const DB_RUN_ID = `${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${process.pid}-${randomUUID().slice(0, 6)}`;
+
+/**
+ * Artefak sebuah DB SQLite. Satu daftar dipakai semua pihak yang membersihkan,
+ * supaya tidak ada sidecar yang tertinggal (atau terhapus setengah).
+ */
+export const AKHIRAN_DB = ['', '-wal', '-shm', '-journal'];
+
+/** Hapus satu DB beserta sidecarnya. Aman dipanggil berulang (`force`). */
+export function hapusArtefakDb(file) {
+  for (const akhiran of AKHIRAN_DB) {
+    try { rmSync(file + akhiran, { force: true }); } catch { /* sudah tidak ada */ }
+  }
+}
+
+/**
+ * Buat jalur DB disposable yang unik untuk run ini.
+ *
+ * `milik: 'proses'` berarti berkas ini dibuat oleh proses ini, jadi proses ini
+ * pula yang boleh menghapusnya. DB warisan dari runner bertanda `'runner'` dan
+ * tidak pernah dibersihkan oleh anak (lihat `dbWarisan`).
+ *
+ * @param {string} [nama] label agar mudah dikenali saat diperiksa manual
+ * @returns {{ file: string, relatif: string, milik: 'proses', bersihkan: () => void }}
+ */
+export function dbDisposable(nama = 'e2e') {
+  const slug = String(nama).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'e2e';
+  const file = join(DIR_UJI, `${slug}-${DB_RUN_ID}.sqlite`);
+  mkdirSync(DIR_UJI, { recursive: true });
+  return { file, relatif: relative(ROOT, file), milik: 'proses', bersihkan: () => hapusArtefakDb(file) };
+}
+
+/**
+ * Validasi jalur DB yang diwariskan (dari runner atau `opts.env`).
+ *
+ * Hanya jalur di dalam `.local/uji/` yang diterima. Path traversal, jalur
+ * absolut di luar folder itu, `.local/dev.sqlite` yang dipertahankan, dan nama
+ * berkas yang bukan `.sqlite` semuanya ditolak — supaya tidak ada kode uji yang
+ * bisa menghapus berkas sembarang hanya karena env-nya disetel.
+ *
+ * @param {string} raw jalur relatif (dari akar proyek) atau absolut
+ * @returns {{ file: string, relatif: string, milik: 'runner', bersihkan: () => void }}
+ */
+export function dbWarisan(raw) {
+  const tolak = (alasan) => {
+    throw new Error(
+      `AMANAH_DB_FILE ditolak (${alasan}). Hanya DB disposable di ${relative(ROOT, DIR_UJI)}${sep} ` +
+      `yang boleh dipakai uji E2E; diterima: ${JSON.stringify(raw)}`
+    );
+  };
+  if (typeof raw !== 'string' || raw.trim() === '') tolak('kosong atau bukan teks');
+  if (raw.includes('\0')) tolak('mengandung byte NUL');
+  if (raw === '.local/dev.sqlite' || raw === 'dev.sqlite') tolak('itu DB milik pengembang');
+  if (raw.split(/[\\/]/).includes('..')) tolak('path traversal');
+
+  const file = isAbsolute(raw) ? resolve(raw) : resolve(ROOT, raw);
+  if (file === DB_TERLARANG) tolak('itu DB milik pengembang');
+  if (!file.endsWith('.sqlite')) tolak('bukan berkas .sqlite');
+  // `relative()` memberi '' bila sama persis dan diawali '..' bila keluar folder.
+  const rel = relative(DIR_UJI, file);
+  if (rel === '' || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
+    tolak('di luar folder DB uji');
+  }
+  return { file, relatif: relative(ROOT, file), milik: 'runner', bersihkan: () => {} };
+}
 
 /** Satu port TCP yang bebas saat ini. */
 export function portBebas() {
@@ -84,15 +173,29 @@ export function cariChrome() {
 /**
  * Nyalakan server dev sampai GET / menjawab 200.
  * @param {string} [baseUrl] URL server yang sudah jalan; kalau ada, tidak menyalakan apa pun.
- * @param {{ timeout?: number, pollMs?: number, port?: number }} [opts]
+ * @param {{ timeout?: number, pollMs?: number, port?: number, env?: Record<string,string> }} [opts]
+ *   `env` ditambahkan di atas env proses untuk proses `dev-server.mjs`. Dipakai uji
+ *   yang ingin database terpisah (`AMANAH_DB_FILE=.local/uji-xxx.sqlite`) tanpa
+ *   menyentuh `.local/dev.sqlite`. Tanpa `env`, perilakunya sama seperti dulu.
  * @returns {Promise<{ baseUrl: string, port: number|null, menyalakanSendiri: boolean, matikan: () => Promise<void> }>}
  */
 export async function siapkanServer(baseUrl, opts = {}) {
   if (baseUrl) {
+    // Menumpang server milik orang lain berarti memakai DB yang tidak kita
+    // kendalikan — persis yang dilarang pada P0. Jadi ditolak, kecuali
+    // pemanggil menyatakan sadar lewat AMANAH_IZINKAN_SERVER_LUAR=1.
+    if (process.env.AMANAH_IZINKAN_SERVER_LUAR !== '1') {
+      throw new Error(
+        `siapkanServer() menolak menumpang server luar (${baseUrl}): DB-nya tidak ` +
+        'bisa diisolasi. Jalankan tanpa argumen URL, atau setel ' +
+        'AMANAH_IZINKAN_SERVER_LUAR=1 bila memang disengaja.'
+      );
+    }
     const url = baseUrl.replace(/\/$/, '');
     return {
       baseUrl: url,
       port: Number(new URL(url).port) || null,
+      dbFile: null,
       menyalakanSendiri: false,
       matikan: async () => {},
       shutdown: async () => {}
@@ -103,10 +206,26 @@ export async function siapkanServer(baseUrl, opts = {}) {
   const pollMs = opts.pollMs ?? 150;
   const port = opts.port ?? (await portBebas());
 
+  // DB disposable: dipakai bila pemanggil tidak menentukan sendiri. Urutan:
+  // opts.db (pemanggil sudah membuat & memiliki DB sendiri) → opts.env →
+  // env proses yang diwariskan runner (divalidasi, tidak boleh dihapus anak) →
+  // berkas baru khusus proses ini.
+  const db = opts.db
+    || (opts.env?.AMANAH_DB_FILE
+      ? dbWarisan(opts.env.AMANAH_DB_FILE)
+      : process.env.AMANAH_DB_FILE
+        ? dbWarisan(process.env.AMANAH_DB_FILE)
+        : dbDisposable(opts.nama || 'e2e'));
+
   const anak = spawn(process.execPath, [join(ROOT, 'scripts', 'dev-server.mjs'), '--port', String(port)], {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, NODE_ENV: 'test' }
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      AMANAH_DB_FILE: db.relatif,
+      ...(opts.env || {})
+    }
   });
 
   let out = '';
@@ -123,15 +242,29 @@ export async function siapkanServer(baseUrl, opts = {}) {
   async function matikan() {
     if (sudahMati) return;
     sudahMati = true;
-    if (mati) return;
-    await new Promise((resolve) => {
-      const jaga = setTimeout(() => {
-        try { anak.kill('SIGKILL'); } catch { /* sudah mati */ }
-        resolve();
-      }, 2000);
-      anak.once('exit', () => { clearTimeout(jaga); resolve(); });
-      try { anak.kill('SIGTERM'); } catch { clearTimeout(jaga); resolve(); }
-    });
+    if (!mati) {
+      await new Promise((resolve2) => {
+        const jaga = setTimeout(() => {
+          try { anak.kill('SIGKILL'); } catch { /* sudah mati */ }
+          resolve2();
+        }, 2000);
+        anak.once('exit', () => { clearTimeout(jaga); resolve2(); });
+        try { anak.kill('SIGTERM'); } catch { clearTimeout(jaga); resolve2(); }
+      });
+    }
+    // Tunggu proses benar-benar selesai sebelum menyentuh berkas: kalau SQLite
+    // masih menulis saat `rmSync` jalan, `-wal` bisa hilang di tengah flush.
+    if (!mati) {
+      await new Promise((resolve2) => {
+        const jaga = setTimeout(resolve2, 2000);
+        anak.once('exit', () => { clearTimeout(jaga); resolve2(); });
+      });
+    }
+    // Hanya artefak milik proses ini yang dihapus, dan hanya bila server yang
+    // membuatnya: `opts.db` diserahkan pemanggil, jadi pemanggil pula yang
+    // membersihkannya (satu pemilik cleanup, tidak dobel). DB bersama milik
+    // runner (dan `.local/dev.sqlite` milik pengembang) tidak pernah disentuh.
+    if (db.milik === 'proses' && !opts.db) db.bersihkan();
   }
 
   process.once('exit', () => {
@@ -166,6 +299,8 @@ export async function siapkanServer(baseUrl, opts = {}) {
   return {
     baseUrl: url,
     port,
+    /** Jalur DB disposable milik run ini (relatif terhadap akar proyek). */
+    dbFile: db.relatif,
     menyalakanSendiri: true,
     matikan,
     shutdown: matikan,
