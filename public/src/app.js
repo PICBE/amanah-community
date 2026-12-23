@@ -56,6 +56,17 @@ const state = {
   membersUnitId: null,
   membersData: [],
   invitationsData: [],
+  // Buku Kas. `financeUnitId` = unit yang bukunya sedang dibuka; akun dan
+  // transaksi disimpan supaya perubahan daftar tidak perlu memuat ulang
+  // semuanya. `financeLocked` menandai akun dana terikat (wajib tujuan).
+  financeUnitId: null,
+  financeAccountsData: [],
+  financeTransactionsData: [],
+  financeLocked: false,
+  // Inventaris TIDAK punya state di sini: seluruhnya milik
+  // `public/src/inventory-ui.js` (unit aktif, salinan jawaban server, barang
+  // yang sedang diubah, opname yang terbuka). Menyimpannya dua kali membuat
+  // panel dan modul bisa menampilkan angka yang berbeda.
   // Bantuan & Masukan (pelapor). `reports` = laporan milik akun ini menurut
   // server (disaring `user_id` di SQL, bukan di sini).
   reports: [],
@@ -193,6 +204,29 @@ const inviteResult = document.getElementById('invite-result');
 const btnInviteToggle = document.getElementById('btn-invite-toggle');
 const btnInviteCancel = document.getElementById('btn-invite-cancel');
 const btnMembersClose = document.getElementById('btn-members-close');
+// Buku Kas (panel keuangan). Semua elemen boleh null: panel ini hanya hidup
+// bila pengguna memegang izin `finance:view` di unit yang dipilih.
+const financePanel = document.getElementById('finance-panel');
+const financeTitle = document.getElementById('finance-title');
+const financeStatus = document.getElementById('finance-status');
+const financeAccounts = document.getElementById('finance-accounts');
+const financeForm = document.getElementById('finance-form');
+const financeAccount = document.getElementById('finance-account');
+const financeDirection = document.getElementById('finance-direction');
+const financeAmount = document.getElementById('finance-amount');
+const financeDate = document.getElementById('finance-date');
+const financeDescription = document.getElementById('finance-description');
+const financeCounterparty = document.getElementById('finance-counterparty');
+const financeRestriction = document.getElementById('finance-restriction');
+const financeRestrictionHint = document.getElementById('finance-restriction-hint');
+const financeRestrictionLabel = document.querySelector('label[for="finance-restriction"]');
+const financeFilterStatus = document.getElementById('finance-filter-status');
+const financeTransactions = document.getElementById('finance-transactions');
+const btnFinanceClose = document.getElementById('btn-finance-close');
+const financeSubmitBtn = financeForm?.querySelector('button[type="submit"]');
+// Inventaris. Elemennya TIDAK diambil di sini: panel tinggal di
+// `public/src/inventory-ui.js` dan modul itu mencari elemennya sendiri saat
+// dipakai. Satu-satunya yang perlu diketahui app.js adalah modulnya.
 const acceptInviteForm = document.getElementById('accept-invite-form');
 const acceptInviteStatus = document.getElementById('accept-invite-status');
 const btnAcceptInvite = acceptInviteForm?.querySelector('button[type="submit"]');
@@ -290,6 +324,15 @@ function wireMembersPanel() {
   if (btnMembersClose) btnMembersClose.addEventListener('click', closeMembersPanel);
   if (acceptInviteForm) acceptInviteForm.addEventListener('submit', acceptInvite);
 
+  // Buku Kas: diikat sekali di sini, bukan di dalam render, supaya tidak
+  // menumpuk listener setiap kali daftar transaksi digambar ulang.
+  if (btnFinanceClose) btnFinanceClose.addEventListener('click', closeFinancePanel);
+  if (financeAccount) financeAccount.addEventListener('change', syncFinanceRestrictionField);
+  if (financeFilterStatus) {
+    financeFilterStatus.addEventListener('change', renderFinanceTransactions);
+  }
+  if (financeForm) financeForm.addEventListener('submit', submitFinanceTransaction);
+
   // Panel pengelola organisasi (ADR 0002 Fase 5). Satu-satunya tempat formulir
   // pemberian peran diikat, supaya tidak terpasang dua kali saat render.
   if (oaAssignForm) oaAssignForm.addEventListener('submit', submitOrganizationRole);
@@ -338,6 +381,22 @@ function wireLanguage() {
 async function init() {
   wireLanguage();
   wireMembersPanel();
+  // Panel inventaris hidup di modulnya sendiri (public/src/inventory-ui.js).
+  // Helper-nya disuntikkan sekali di sini, bukan diimpor modul: skripnya klasik
+  // tanpa build. `wire()` juga hanya sekali, karena renderView() membangun ulang
+  // kartu unit — pendengar yang dipasang ulang tiap render akan berlipat.
+  if (window.AmanahInventory) {
+    window.AmanahInventory.init({
+      apiRequest,
+      t,
+      can,
+      escapeHtml,
+      escapeAttr,
+      setPanelStatus,
+      getUnits: () => state.units
+    });
+    window.AmanahInventory.wire();
+  }
   // Bar organisasi/unit hanya bisa dipakai kalau event-nya terpasang sekali
   // di awal; tanpa ini memilih unit di layar tidak mengubah apa pun.
   wireContextBar();
@@ -728,9 +787,17 @@ function renderView() {
           </div>
           <p class="unit-meta">${escapeHtml(u.organization_name || '')}${u.unit_code ? ' &bull; ' + escapeHtml(u.unit_code) : ''}</p>
           <span class="unit-role-tag">${escapeHtml(roleLabel(u.role_code) || u.role_name || '')}</span>
-          ${can(u.unit_id, 'member:view') ? `
+          ${can(u.unit_id, 'member:view') || can(u.unit_id, 'finance:view') || can(u.unit_id, 'inventory:view') ? `
             <div class="unit-card-actions">
-              <button type="button" class="btn btn-secondary btn-sm unit-members-btn" data-unit="${escapeAttr(u.unit_id)}">${escapeHtml(t('units.manageMembers'))}</button>
+              ${can(u.unit_id, 'member:view') ? `
+                <button type="button" class="btn btn-secondary btn-sm unit-members-btn" data-unit="${escapeAttr(u.unit_id)}">${escapeHtml(t('units.manageMembers'))}</button>
+              ` : ''}
+              ${can(u.unit_id, 'finance:view') ? `
+                <button type="button" class="btn btn-secondary btn-sm unit-finance-btn" data-unit="${escapeAttr(u.unit_id)}">${escapeHtml(t('units.openFinance'))}</button>
+              ` : ''}
+              ${can(u.unit_id, 'inventory:view') ? `
+                <button type="button" class="btn btn-secondary btn-sm unit-inventory-btn" data-unit="${escapeAttr(u.unit_id)}">${escapeHtml(t('units.openInventory'))}</button>
+              ` : ''}
             </div>
           ` : ''}
         </div>
@@ -738,6 +805,12 @@ function renderView() {
 
       unitsList.querySelectorAll('.unit-members-btn').forEach(btn => {
         btn.addEventListener('click', () => openMembersPanel(btn.dataset.unit));
+      });
+      unitsList.querySelectorAll('.unit-finance-btn').forEach(btn => {
+        btn.addEventListener('click', () => openFinancePanel(btn.dataset.unit));
+      });
+      unitsList.querySelectorAll('.unit-inventory-btn').forEach(btn => {
+        btn.addEventListener('click', () => AmanahInventory.open(btn.dataset.unit));
       });
     }
   } else {
@@ -830,6 +903,9 @@ function logout() {
   state.platformStaffData = null;
   state.platformStaffLoaded = false;
   if (platformStaffPanel) platformStaffPanel.classList.add('hidden');
+  // Panel inventaris memuat data milik unit lewat sesi ini. Dibiarkan terbuka,
+  // akun berikutnya di perangkat yang sama akan melihat daftar barangnya.
+  if (window.AmanahInventory) window.AmanahInventory.close();
   localStorage.removeItem('amanah_token');
   renderView();
 }
@@ -3269,6 +3345,290 @@ async function revokeInvitation(unitId, invitationId) {
   } catch (err) {
     setPanelStatus(membersStatus, t('msg.inviteRevokeFailed', { error: err.message }), 'error');
   }
+}
+
+/* ------------------------------------------------------------- Buku Kas (UI) */
+
+/**
+ * Panel keuangan tingkat unit. Semua angka uang disimpan sebagai bilangan
+ * bulat rupiah di server, jadi di layar tidak ada pembulatan: yang tampil
+ * adalah nilai yang tersimpan. Izin menentukan apa yang terlihat:
+ * `finance:view` membuka panel, `finance:record` memunculkan formulir,
+ * `finance:approve` memberi tombol setujui/tolak/batalkan.
+ */
+function formatRupiah(nilai) {
+  const angka = Number(nilai) || 0;
+  const lang = (I18n && typeof I18n.getLanguage === 'function' && I18n.getLanguage()) || 'id';
+  try {
+    // `maximumFractionDigits` dikunci di 0 karena transaksi tidak mengenal sen.
+    return new Intl.NumberFormat(lang, {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0
+    }).format(angka);
+  } catch {
+    return `Rp ${angka.toLocaleString()}`;
+  }
+}
+
+function financeStatusLabel(code) {
+  const key = `finance.status.${code || 'DRAFT'}`;
+  if (I18n && I18n.has(key)) return t(key);
+  return code || '';
+}
+
+function financeDirectionLabel(code) {
+  const key = `finance.direction.${code}`;
+  if (I18n && I18n.has(key)) return t(key);
+  return code || '';
+}
+
+function financeToday() {
+  const d = new Date();
+  const bulan = String(d.getMonth() + 1).padStart(2, '0');
+  const hari = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${bulan}-${hari}`;
+}
+
+async function openFinancePanel(unitId) {
+  const unit = state.units.find(u => u.unit_id === unitId);
+  if (!unit || !financePanel) return;
+  state.financeUnitId = unitId;
+  financePanel.classList.remove('hidden');
+  if (financeTitle) financeTitle.textContent = t('finance.titleNamed', { unit: unit.unit_name });
+  setPanelStatus(financeStatus, '');
+  state.financeAccountsData = [];
+  state.financeTransactionsData = [];
+  financeAccounts.innerHTML = `<p class="text-muted small">${escapeHtml(t('finance.loading'))}</p>`;
+  financeTransactions.innerHTML = '';
+  // Formulir hanya untuk pencatat. Anggota yang cuma boleh melihat tetap
+  // mendapat daftar transaksi, tanpa formulir — server memang menolaknya.
+  if (financeForm) {
+    financeForm.classList.toggle('hidden', !can(unitId, 'finance:record'));
+    financeForm.reset();
+    if (financeDate) financeDate.value = financeToday();
+  }
+  financePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  await loadFinancePanel(unitId);
+}
+
+function closeFinancePanel() {
+  state.financeUnitId = null;
+  state.financeAccountsData = [];
+  state.financeTransactionsData = [];
+  if (financePanel) financePanel.classList.add('hidden');
+}
+
+async function loadFinancePanel(unitId) {
+  const q = `unit_id=${encodeURIComponent(unitId)}`;
+  try {
+    const [akun, daftar] = await Promise.all([
+      apiRequest(`/finance/accounts?${q}`),
+      apiRequest(`/finance/transactions?${q}`)
+    ]);
+    state.financeAccountsData = akun?.accounts || akun || [];
+    state.financeTransactionsData = daftar?.transactions || daftar || [];
+    renderFinanceAccounts();
+    renderFinanceTransactions();
+  } catch (err) {
+    financeAccounts.innerHTML = '';
+    financeTransactions.innerHTML = '';
+    setPanelStatus(financeStatus, t('finance.loadFailed', { error: err.message }), 'error');
+  }
+}
+
+function renderFinanceAccounts() {
+  if (!financeAccounts) return;
+  const accounts = state.financeAccountsData;
+  if (!accounts.length) {
+    financeAccounts.innerHTML = `<p class="text-muted small">${escapeHtml(t('finance.accountsEmpty'))}</p>`;
+  } else {
+    financeAccounts.innerHTML = accounts.map((a) => `
+      <div class="finance-account-item">
+        <div class="finance-account-head">
+          <strong>${escapeHtml(a.name)}</strong>
+          ${a.code ? `<span class="finance-account-code">${escapeHtml(a.code)}</span>` : ''}
+        </div>
+        <p class="text-muted small">
+          ${escapeHtml(a.fundRestriction === 'RESTRICTED'
+            ? t('finance.restrictedTag', { purpose: a.fundPurpose || '' })
+            : t('finance.unrestrictedTag'))}
+          ${a.bankName ? ' &bull; ' + escapeHtml(a.bankName) : ''}
+        </p>
+      </div>
+    `).join('');
+  }
+
+  // Pilihan akun pada formulir pencatatan.
+  if (financeAccount) {
+    if (!accounts.length) {
+      financeAccount.innerHTML = `<option value="">${escapeHtml(t('finance.accountsEmpty'))}</option>`;
+    } else {
+      financeAccount.innerHTML = accounts.map((a) => `
+        <option value="${escapeAttr(a.id)}" data-restricted="${a.fundRestriction === 'RESTRICTED' ? '1' : '0'}">
+          ${escapeHtml(`${a.code ? a.code + ' — ' : ''}${a.name}`)}
+        </option>
+      `).join('');
+    }
+    syncFinanceRestrictionField();
+  }
+}
+
+/**
+ * Akun dana terikat (RESTRICTED) mewajibkan tujuan penggunaan; server
+ * menolak dengan `RESTRICTION_PURPOSE_REQUIRED` bila kosong. Kolomnya
+ * dimatikan untuk akun biasa supaya tidak jadi jebakan yang tak perlu diisi.
+ */
+function syncFinanceRestrictionField() {
+  if (!financeAccount || !financeRestriction) return;
+  const opt = financeAccount.selectedOptions?.[0];
+  const locked = opt?.dataset.restricted === '1';
+  state.financeLocked = locked;
+  financeRestriction.disabled = !locked;
+  financeRestriction.required = locked;
+  // Kolomnya benar-benar disembunyikan untuk akun biasa: menyisakan kolom
+  // mati yang tak pernah dipakai hanya membingungkan pencatat.
+  financeRestriction.classList.toggle('hidden', !locked);
+  if (!locked) financeRestriction.value = '';
+  if (financeRestrictionHint) financeRestrictionHint.classList.toggle('hidden', !locked);
+  if (financeRestrictionLabel) {
+    financeRestrictionLabel.classList.toggle('hidden', !locked);
+    financeRestrictionLabel.classList.toggle('is-required', locked);
+  }
+}
+
+function renderFinanceTransactions() {
+  if (!financeTransactions) return;
+  const filter = financeFilterStatus?.value || '';
+  const all = state.financeTransactionsData;
+  const rows = filter ? all.filter((tr) => tr.status === filter) : all;
+  if (!rows.length) {
+    financeTransactions.innerHTML = `<p class="text-muted small">${escapeHtml(
+      all.length ? t('finance.filterEmpty') : t('finance.transactionsEmpty')
+    )}</p>`;
+    return;
+  }
+  const bolehSetujui = can(state.financeUnitId, 'finance:approve');
+  financeTransactions.innerHTML = rows.map((tr) => {
+    const masuk = tr.direction === 'IN';
+    const kelas = masuk ? 'is-in' : (tr.direction === 'OUT' ? 'is-out' : 'is-transfer');
+    const tanda = masuk ? '+' : (tr.direction === 'OUT' ? '−' : '±');
+    const aksi = [];
+    if (bolehSetujui && tr.status === 'PENDING') {
+      aksi.push(`<button type="button" class="btn btn-primary btn-sm fx-approve" data-id="${escapeAttr(tr.id)}">${escapeHtml(t('finance.approve'))}</button>`);
+      aksi.push(`<button type="button" class="btn btn-ghost btn-sm fx-reject" data-id="${escapeAttr(tr.id)}">${escapeHtml(t('finance.reject'))}</button>`);
+    }
+    if (bolehSetujui && tr.status === 'APPROVED' && !tr.reversesId) {
+      aksi.push(`<button type="button" class="btn btn-ghost btn-sm fx-void" data-id="${escapeAttr(tr.id)}">${escapeHtml(t('finance.void'))}</button>`);
+    }
+    return `
+      <div class="finance-tx ${kelas}">
+        <div class="finance-tx-head">
+          <strong class="finance-tx-amount">${escapeHtml(tanda + ' ' + formatRupiah(tr.amount))}</strong>
+          <span class="finance-tx-status st-${escapeAttr(tr.status || 'DRAFT')}">${escapeHtml(financeStatusLabel(tr.status))}</span>
+        </div>
+        <p class="finance-tx-desc">${escapeHtml(tr.description || t('finance.noDescription'))}</p>
+        <p class="text-muted small">
+          ${escapeHtml(tr.occurredOn ? formatDate(tr.occurredOn) : '')}
+          ${tr.accountName ? ' &bull; ' + escapeHtml(tr.accountName) : ''}
+          ${tr.counterparty ? ' &bull; ' + escapeHtml(tr.counterparty) : ''}
+        </p>
+        <p class="text-muted small">${escapeHtml(financeDirectionLabel(tr.direction))}${tr.approvalMode === 'STRICT' ? ' &bull; ' + escapeHtml(t('finance.strictTag')) : ''}</p>
+        ${aksi.length ? `<div class="finance-tx-actions">${aksi.join('')}</div>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  financeTransactions.querySelectorAll('.fx-approve').forEach((btn) => {
+    btn.addEventListener('click', () => decideFinanceTransaction(btn.dataset.id, 'approve'));
+  });
+  financeTransactions.querySelectorAll('.fx-reject').forEach((btn) => {
+    btn.addEventListener('click', () => decideFinanceTransaction(btn.dataset.id, 'reject'));
+  });
+  financeTransactions.querySelectorAll('.fx-void').forEach((btn) => {
+    btn.addEventListener('click', () => decideFinanceTransaction(btn.dataset.id, 'void'));
+  });
+}
+
+async function submitFinanceTransaction(e) {
+  e.preventDefault();
+  const unitId = state.financeUnitId;
+  if (!unitId) return;
+  const amountRaw = (financeAmount?.value || '').trim();
+  const amount = Number(amountRaw.replace(/[^\d]/g, ''));
+  if (!Number.isInteger(amount) || amount <= 0) {
+    setPanelStatus(financeStatus, t('finance.invalidAmount'), 'error');
+    return;
+  }
+  const description = (financeDescription?.value || '').trim();
+  if (!description) {
+    setPanelStatus(financeStatus, t('finance.descriptionRequired'), 'error');
+    return;
+  }
+  const restricted = financeRestriction && !financeRestriction.disabled
+    ? (financeRestriction.value || '').trim()
+    : '';
+  if (restricted && restricted.length === 0 && state.financeLocked) {
+    setPanelStatus(financeStatus, t('finance.restrictionRequired'), 'error');
+    return;
+  }
+
+  if (financeSubmitBtn) financeSubmitBtn.disabled = true;
+  try {
+    await apiRequest('/finance/transactions', 'POST', {
+      unitId,
+      organizationId: state.currentContext?.organizationId || undefined,
+      accountId: financeAccount?.value || null,
+      direction: financeDirection?.value || 'IN',
+      // Nominal dikirim sebagai string: server yang mengubahnya menjadi
+      // bilangan dan menolak bila tidak sah, jadi klien tidak menebak.
+      amount: String(amount),
+      occurredOn: financeDate?.value || financeToday(),
+      description,
+      counterparty: (financeCounterparty?.value || '').trim() || null,
+      restrictionPurpose: restricted || null,
+      // Kunci idempoten sederhana: menekan kirim dua kali tidak membuat
+      // dua transaksi. Nilainya unik per unit, waktu, dan nominal.
+      clientKey: `ui-${unitId}-${Date.now()}-${amount}`
+    });
+    financeForm.reset();
+    if (financeDate) financeDate.value = financeToday();
+    syncFinanceRestrictionField();
+    setPanelStatus(financeStatus, t('finance.saved'), 'success');
+    await loadFinancePanel(unitId);
+  } catch (err) {
+    setPanelStatus(financeStatus, t('finance.saveFailed', { error: err.message }), 'error');
+  } finally {
+    if (financeSubmitBtn) financeSubmitBtn.disabled = false;
+  }
+}
+
+async function decideFinanceTransaction(transactionId, action) {
+  const unitId = state.financeUnitId;
+  if (!unitId) return;
+  let reason = null;
+  if (action === 'reject' || action === 'void') {
+    const pesan = action === 'void' ? t('finance.voidReasonPrompt') : t('finance.rejectReasonPrompt');
+    const jawab = prompt(pesan);
+    // Batal di dialog bukan kesalahan: tidak ada yang dikirim.
+    if (jawab === null) return;
+    reason = (jawab || '').trim();
+    if (!reason) {
+      setPanelStatus(financeStatus, t('finance.reasonRequired'), 'error');
+      return;
+    }
+  }
+  try {
+    await apiRequest(
+      `/finance/transactions/${encodeURIComponent(transactionId)}/${action}`,
+      'POST',
+      reason ? { unitId, reason } : { unitId }
+    );
+    setPanelStatus(financeStatus, t(`finance.done.${action}`), 'success');
+  } catch (err) {
+    setPanelStatus(financeStatus, t('finance.actionFailed', { error: err.message }), 'error');
+  }
+  await loadFinancePanel(unitId);
 }
 
 async function acceptInvite(e) {

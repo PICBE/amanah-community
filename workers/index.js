@@ -1999,6 +1999,7 @@ async function handleApiRequest(request, env, url, ctx) {
         if (!context.organizationId) {
           return {
             ok: false,
+            reason: 'NO_CONTEXT',
             response: jsonResponse(
               {
                 success: false,
@@ -2012,6 +2013,7 @@ async function handleApiRequest(request, env, url, ctx) {
         if (requireUnit && !context.unitId) {
           return {
             ok: false,
+            reason: 'NO_UNIT',
             response: jsonResponse(
               {
                 success: false,
@@ -2029,6 +2031,7 @@ async function handleApiRequest(request, env, url, ctx) {
         if (!allowed) {
           return {
             ok: false,
+            reason: 'NO_PERMISSION',
             response: jsonResponse(
               { success: false, error: 'Anda tidak memiliki izin untuk tindakan inventaris ini' },
               403,
@@ -2054,6 +2057,56 @@ async function handleApiRequest(request, env, url, ctx) {
         const raw = url.searchParams.get(name);
         return raw === '1' || raw === 'true' || raw === 'ya';
       };
+
+      /**
+       * Konteks otorisasi sebuah sumber daya: organisasi + unit PEMILIKNYA.
+       *
+       * Rute DETAIL tidak pernah memakai `organization_id`/`unit_id` dari klien
+       * sebagai konteks: parameter itu hanya preferensi pada rute DAFTAR, dan
+       * pada rute detail ia bisa dipakai untuk memindahkan pemeriksaan ke unit
+       * yang izinnya dimiliki penanya («punya izin di unit A, membaca data unit
+       * B»). Di sini sumbernya satu: baris sumber daya itu sendiri.
+       *
+       * Fungsi ini hanya membaca baris; keanggotaan dan izin tetap diputuskan
+       * `inventoryGuard` lewat `resolveContext()` + `hasPermission()`.
+       */
+      const invOwnerContext = (owner) => ({
+        organizationId: owner.organizationId,
+        unitId: owner.unitId
+      });
+
+      /**
+       * Apakah klien menyebut konteks tenant yang BERBEDA dari pemilik sumber
+       * daya? Mengembalikan `null` bila tidak ada pertentangan.
+       *
+       * Dipakai SESUDAH penjaga lolos: penanya sudah terbukti berhak, jadi
+       * menjawab terang-terangan tidak membocorkan apa pun. Yang dicegah adalah
+       * kekeliruan yang diam-diam «berhasil» — mis. UI lama mengirim unit lama
+       * lalu menampilkan data unit lain seolah-olah itu unitnya.
+       */
+      const invContextMismatch = (owner, body) => {
+        const org = invOrganizationId(body) || null;
+        const unit = invUnitId(body) || null;
+        if (org && org !== owner.organizationId) return 'organization';
+        if (unit && unit !== owner.unitId) return 'unit';
+        return null;
+      };
+
+      /**
+       * Jawaban penjaga untuk rute DETAIL.
+       *
+       * `NO_CONTEXT` berarti penanya bukan anggota aktif organisasi pemilik
+       * sumber daya. Di rute daftar itu 403; di rute detail 403 akan
+       * membocorkan bahwa id itu ada, jadi jawabannya SAMA dengan id yang tidak
+       * ada — kebijakan yang sama dengan «opname organisasi lain dijawab 404,
+       * bukan 403». `NO_PERMISSION` tetap 403: penanya anggota organisasi itu,
+       * jadi keberadaan sumber daya di organisasinya bukan rahasia; yang
+       * kurang hanyalah izin pada unit pemiliknya.
+       */
+      const invDetailDeny = (guard, notFoundMessage) =>
+        guard.reason === 'NO_CONTEXT'
+          ? jsonResponse({ success: false, error: notFoundMessage }, 404, baseHeaders)
+          : guard.response;
 
       /* ------------------------------------------------- data induk barang */
 
@@ -2108,15 +2161,35 @@ async function handleApiRequest(request, env, url, ctx) {
 
       const itemMatch = url.pathname.match(/^\/api\/inventory\/items\/([^/]+)$/);
       if (itemMatch && request.method === 'GET') {
+        // Urutan rute DETAIL: (1) ambil baris sumber dayanya, (2) 404 bila tidak
+        // ada — sebelum apa pun diperiksa, jadi jawabannya tidak bergantung pada
+        // keanggotaan penanya, (3) turunkan konteks dari PEMILIK baris itu,
+        // (4) penjaga (`hasPermission` pada unit pemilik), (5) baru datanya.
+        // Parameter `organization_id`/`unit_id` klien TIDAK dipakai sebagai
+        // konteks di sini: memakainya berarti penanya bisa memindahkan
+        // pemeriksaan ke unit yang izinnya ia pegang.
+        const owner = inventoryService.findItemOwner({ itemId: itemMatch[1] });
+        if (!owner) {
+          return jsonResponse({ success: false, error: 'Barang tidak ditemukan' }, 404, baseHeaders);
+        }
+
         const guard = await inventoryGuard({
           permission: 'inventory:view',
-          organizationId: invOrganizationId(null),
-          unitId: invUnitId(null)
+          ...invOwnerContext(owner)
         });
-        if (!guard.ok) return guard.response;
+        if (!guard.ok) return invDetailDeny(guard, 'Barang tidak ditemukan');
+
+        const clash = invContextMismatch(owner, null);
+        if (clash) {
+          return jsonResponse(
+            { success: false, error: 'Konteks organisasi/unit tidak sesuai dengan pemilik barang ini' },
+            409,
+            baseHeaders
+          );
+        }
 
         const item = inventoryService.getItem({
-          organizationId: guard.context.organizationId,
+          organizationId: owner.organizationId,
           itemId: itemMatch[1]
         });
         return jsonResponse({ success: true, data: item }, 200, baseHeaders);
@@ -2203,15 +2276,32 @@ async function handleApiRequest(request, env, url, ctx) {
 
       const stocktakeMatch = url.pathname.match(/^\/api\/inventory\/stocktakes\/([^/]+)$/);
       if (stocktakeMatch && request.method === 'GET') {
+        // Urutan yang sama dengan detail barang: baris dulu → 404 bila tidak ada
+        // → konteks dari PEMILIK opname (bukan dari query klien) → penjaga →
+        // data. Penanya dari organisasi lain jatuh di `NO_CONTEXT`, yang di
+        // rute detail dijawab 404 supaya keberadaan id tidak bocor.
+        const owner = inventoryService.findStocktakeOwner({ stocktakeId: stocktakeMatch[1] });
+        if (!owner) {
+          return jsonResponse({ success: false, error: 'Stok opname tidak ditemukan' }, 404, baseHeaders);
+        }
+
         const guard = await inventoryGuard({
           permission: 'inventory:view',
-          organizationId: invOrganizationId(null),
-          unitId: invUnitId(null)
+          ...invOwnerContext(owner)
         });
-        if (!guard.ok) return guard.response;
+        if (!guard.ok) return invDetailDeny(guard, 'Stok opname tidak ditemukan');
+
+        const clash = invContextMismatch(owner, null);
+        if (clash) {
+          return jsonResponse(
+            { success: false, error: 'Konteks organisasi/unit tidak sesuai dengan pemilik stok opname ini' },
+            409,
+            baseHeaders
+          );
+        }
 
         const stocktake = inventoryService.getStocktake({
-          organizationId: guard.context.organizationId,
+          organizationId: owner.organizationId,
           stocktakeId: stocktakeMatch[1]
         });
         return jsonResponse({ success: true, data: stocktake }, 200, baseHeaders);
@@ -2248,13 +2338,33 @@ async function handleApiRequest(request, env, url, ctx) {
         // SENGAJA tidak dipegang BENDAHARA: orang yang menghitung fisik tidak
         // boleh menjadi orang yang mengesahkan angkanya. Migrasi 0036 memberi
         // izin ini kepada KETUA dan OWNER unit.
+        //
+        // Konteks otorisasi = PEMILIK opname, diturunkan dari barisnya, bukan
+        // dari body: dengan begitu penyetujuan selalu dinilai pada unit tempat
+        // opname itu hidup, dan klien tidak bisa memindahkannya ke unit lain
+        // yang izinnya ia pegang. `requireUnit` tetap berlaku.
+        const completeOwner = inventoryService.findStocktakeOwner({
+          stocktakeId: stocktakeCompleteMatch[1]
+        });
+        if (!completeOwner) {
+          return jsonResponse({ success: false, error: 'Stok opname tidak ditemukan' }, 404, baseHeaders);
+        }
+
         const guard = await inventoryGuard({
           permission: 'inventory:stocktake:approve',
-          organizationId: invOrganizationId(body.data),
-          unitId: invUnitId(body.data),
+          ...invOwnerContext(completeOwner),
           requireUnit: true
         });
-        if (!guard.ok) return guard.response;
+        if (!guard.ok) return invDetailDeny(guard, 'Stok opname tidak ditemukan');
+
+        const clash = invContextMismatch(completeOwner, body.data);
+        if (clash) {
+          return jsonResponse(
+            { success: false, error: 'Konteks organisasi/unit tidak sesuai dengan pemilik stok opname ini' },
+            409,
+            baseHeaders
+          );
+        }
 
         const stocktake = await inventoryService.completeStocktake({
           organizationId: guard.context.organizationId,

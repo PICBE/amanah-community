@@ -15,9 +15,9 @@
  *  5. Tombol cabut meminta alasan (prompt), lalu menghapus baris itu dari daftar.
  *  6. Tanpa galat konsol di luar yang diharapkan.
  *
- * Catatan: uji ini menulis ke .local/dev.sqlite (server dev memegang berkas
- * yang sama) dan membersihkan kembali baris platform_staff yang dibuatnya,
- * supaya tidak meninggalkan akun uji yang berkuasa.
+ * Catatan: uji ini menulis ke DB uji disposable milik run ini (server dev
+ * memegang berkas yang sama) dan membersihkan kembali baris platform_staff
+ * yang dibuatnya, supaya tidak meninggalkan akun uji yang berkuasa.
  */
 import puppeteer from 'puppeteer-core';
 import { DatabaseSync } from 'node:sqlite';
@@ -40,12 +40,12 @@ function cek(nama, syarat, detail = '') {
   if (!syarat) gagal++;
 }
 
-/** Buka koneksi DB dev sebentar, ulangi bila berkas sedang terkunci. */
+/** Buka koneksi DB uji sebentar, ulangi bila berkas sedang terkunci. */
 async function denganDb(fn) {
   for (let i = 0; i < 12; i++) {
     let db;
     try {
-      db = new DatabaseSync('.local/dev.sqlite');
+      db = new DatabaseSync(srv.dbFile);
       db.exec('PRAGMA busy_timeout = 3000;');
       const out = await fn(db);
       db.close();

@@ -190,6 +190,39 @@ export class InventoryService {
   }
 
   /**
+   * Pemilik sebuah barang: organisasi + unit, dibaca dari baris barangnya.
+   *
+   * Dipakai rute DETAIL supaya konteks tenant diturunkan dari sumber dayanya,
+   * bukan dari parameter klien — sumber yang sama dengan rute daftar. Fungsi
+   * ini TIDAK memeriksa izin: ia hanya menjawab «barang ini milik siapa»;
+   * penjaga rute yang memutuskan boleh atau tidak. `null` berarti id itu tidak
+   * ada, dan pemanggil wajib menjawab 404.
+   */
+  findItemOwner({ itemId }) {
+    if (!itemId) return null;
+    const row = this.db.prepare(`
+      SELECT organization_id, unit_id FROM inventory_items WHERE id = ?
+    `).bind(itemId).first();
+    if (!row) return null;
+    return { organizationId: row.organization_id, unitId: row.unit_id || null };
+  }
+
+  /**
+   * Pemilik sebuah stok opname: organisasi + unit, dibaca dari barisnya.
+   *
+   * Sama seperti `findItemOwner()`: tanpa pemeriksaan izin, tanpa tebakan.
+   * `null` berarti opname itu tidak ada.
+   */
+  findStocktakeOwner({ stocktakeId }) {
+    if (!stocktakeId) return null;
+    const row = this.db.prepare(`
+      SELECT organization_id, unit_id FROM inventory_stocktakes WHERE id = ?
+    `).bind(stocktakeId).first();
+    if (!row) return null;
+    return { organizationId: row.organization_id, unitId: row.unit_id || null };
+  }
+
+  /**
    * Tambah barang ke data induk.
    *
    * `sku` boleh kosong (banyak barang wakaf tidak punya nomor), tetapi bila

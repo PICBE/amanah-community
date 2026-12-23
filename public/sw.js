@@ -2,12 +2,16 @@
  * Sprint 5 akan menambahkan IndexedDB + outbox sinkronisasi.
  * Naikkan VERSION setiap kali aset shell (app.js/app.css/index.html) berubah.
  */
-const VERSION = 'amanah-v26';
+const VERSION = 'amanah-v27';
 const SHELL = [
   '/',
   '/index.html',
   '/src/app.css',
   '/src/app.js',
+  // Panel inventaris adalah skrip terpisah: tanpa entri ini, pengguna yang
+  // pernah membuka aplikasi akan mendapat index.html baru tetapi app.js
+  // memanggil `AmanahInventory` yang tidak pernah tersimpan di cache.
+  '/src/inventory-ui.js',
   '/src/i18n.js',
   '/src/locales/id.js',
   '/src/locales/en.js',

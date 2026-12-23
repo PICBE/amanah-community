@@ -188,6 +188,171 @@
           <div id="invitations-list" class="members-list"></div>
         </div>
 
+        <div id="finance-panel" class="settings-box members-panel finance-panel hidden">
+          <div class="panel-head">
+            <h3 id="finance-title" data-i18n="finance.title">Buku Kas</h3>
+            <button id="btn-finance-close" class="btn btn-ghost btn-sm" type="button" data-i18n="common.close">Tutup</button>
+          </div>
+          <p id="finance-status" class="panel-status hidden"></p>
+
+          <h4 class="members-subtitle" data-i18n="finance.accountsTitle">Akun Kas</h4>
+          <div id="finance-accounts" class="finance-accounts"></div>
+
+          <h4 class="members-subtitle" data-i18n="finance.formTitle">Catat Transaksi</h4>
+          <form id="finance-form" class="form-group finance-form">
+            <label for="finance-account" data-i18n="finance.accountLabel">Akun kas</label>
+            <select id="finance-account" required></select>
+
+            <label for="finance-direction" data-i18n="finance.directionLabel">Arah</label>
+            <select id="finance-direction" required>
+              <option value="IN" data-i18n="finance.directionIn">Masuk</option>
+              <option value="OUT" data-i18n="finance.directionOut">Keluar</option>
+            </select>
+
+            <label for="finance-amount" data-i18n="finance.amountLabel">Nominal (bilangan bulat, tanpa titik)</label>
+            <input type="number" id="finance-amount" min="1" step="1" inputmode="numeric" placeholder="150000" required>
+
+            <label for="finance-date" data-i18n="finance.dateLabel">Tanggal</label>
+            <input type="date" id="finance-date" required>
+
+            <label for="finance-description" data-i18n="finance.descriptionLabel">Keterangan</label>
+            <input type="text" id="finance-description" maxlength="200" autocomplete="off" required>
+
+            <label for="finance-counterparty" data-i18n="finance.counterpartyLabel">Pihak terkait (opsional)</label>
+            <input type="text" id="finance-counterparty" maxlength="120" autocomplete="off">
+
+            <p id="finance-restriction-hint" class="text-muted small hidden" data-i18n="finance.restrictionHint">
+              Akun dana terikat wajib menyebutkan tujuan penggunaan dananya.
+            </p>
+            <label for="finance-restriction" class="hidden" data-i18n="finance.restrictionLabel">Tujuan penggunaan dana</label>
+            <input type="text" id="finance-restriction" class="hidden" maxlength="200" autocomplete="off">
+
+            <div class="panel-actions">
+              <button type="submit" class="btn btn-primary btn-sm" data-i18n="finance.submit">Simpan Transaksi</button>
+            </div>
+          </form>
+
+          <h4 class="members-subtitle" data-i18n="finance.listTitle">Mutasi Terakhir</h4>
+          <div class="finance-filter">
+            <label for="finance-filter-status" class="small" data-i18n="finance.filterLabel">Saring status</label>
+            <select id="finance-filter-status">
+              <option value="" data-i18n="finance.filterAll">Semua</option>
+              <option value="PENDING" data-i18n="finance.statusPending">Menunggu</option>
+              <option value="APPROVED" data-i18n="finance.statusApproved">Disetujui</option>
+              <option value="VOID" data-i18n="finance.statusVoid">Dibatalkan</option>
+            </select>
+          </div>
+          <div id="finance-transactions" class="members-list"></div>
+        </div>
+
+        <div id="inventory-panel" class="settings-box members-panel inventory-panel hidden">
+          <div class="panel-head">
+            <h3 id="inventory-title" data-i18n="inventory.title">Inventaris</h3>
+            <button id="btn-inventory-close" class="btn btn-ghost btn-sm" type="button" data-i18n="common.close">Tutup</button>
+          </div>
+          <p id="inventory-status" class="panel-status hidden"></p>
+          <p class="text-muted small" data-i18n="inventory.onlineOnly">
+            Data inventaris selalu diambil dari server; panel ini tidak bekerja tanpa koneksi.
+          </p>
+
+          <form id="inventory-filter" class="inventory-filter">
+            <label for="inventory-filter-kind" class="small" data-i18n="inventory.filterKind">Jenis barang</label>
+            <select id="inventory-filter-kind">
+              <option value="" data-i18n="inventory.filterAll">Semua jenis</option>
+              <option value="WAKAF" data-i18n="inventory.kind.WAKAF">Aset wakaf</option>
+              <option value="ASET" data-i18n="inventory.kind.ASET">Aset tetap</option>
+              <option value="HABIS_PAKAI" data-i18n="inventory.kind.HABIS_PAKAI">Bahan habis pakai</option>
+            </select>
+
+            <label for="inventory-search" class="small" data-i18n="inventory.searchLabel">Cari nama atau kode</label>
+            <input type="search" id="inventory-search" maxlength="60" autocomplete="off">
+
+            <label class="inventory-check">
+              <input type="checkbox" id="inventory-low-stock">
+              <span data-i18n="inventory.lowStockOnly">Hanya yang menipis</span>
+            </label>
+            <label class="inventory-check">
+              <input type="checkbox" id="inventory-include-inactive">
+              <span data-i18n="inventory.includeInactive">Tampilkan barang tidak aktif</span>
+            </label>
+
+            <div class="panel-actions">
+              <button type="submit" class="btn btn-secondary btn-sm" data-i18n="inventory.applyFilter">Terapkan</button>
+              <button type="button" id="btn-inventory-refresh" class="btn btn-ghost btn-sm" data-i18n="inventory.refresh">Muat ulang</button>
+            </div>
+          </form>
+
+          <h4 class="members-subtitle" data-i18n="inventory.listTitle">Daftar Barang</h4>
+          <div id="inventory-items" class="members-list inventory-items"></div>
+
+          <div id="inventory-detail" class="inventory-detail hidden"></div>
+
+          <div id="inventory-manage-box" class="hidden">
+            <h4 id="inventory-form-title" class="members-subtitle" data-i18n="inventory.formTitle">Tambah Barang</h4>
+            <form id="inventory-item-form" class="form-group inventory-form">
+              <label for="inventory-item-name" data-i18n="inventory.nameLabel">Nama barang</label>
+              <input type="text" id="inventory-item-name" maxlength="120" autocomplete="off" required>
+
+              <label for="inventory-item-sku" data-i18n="inventory.skuLabel">Kode barang (opsional)</label>
+              <input type="text" id="inventory-item-sku" maxlength="40" autocomplete="off">
+
+              <label for="inventory-item-category" data-i18n="inventory.categoryLabel">Kategori (opsional)</label>
+              <input type="text" id="inventory-item-category" maxlength="60" autocomplete="off">
+
+              <label for="inventory-item-kind" data-i18n="inventory.kindLabel">Jenis barang</label>
+              <select id="inventory-item-kind">
+                <option value="WAKAF" data-i18n="inventory.kind.WAKAF">Aset wakaf</option>
+                <option value="ASET" data-i18n="inventory.kind.ASET">Aset tetap</option>
+                <option value="HABIS_PAKAI" data-i18n="inventory.kind.HABIS_PAKAI">Bahan habis pakai</option>
+              </select>
+
+              <label for="inventory-item-uom" data-i18n="inventory.uomLabel">Satuan</label>
+              <input type="text" id="inventory-item-uom" maxlength="20" value="pcs" autocomplete="off">
+
+              <label for="inventory-item-min-stock" data-i18n="inventory.minStockFieldLabel">Batas stok minimum (0 = tidak dipantau)</label>
+              <input type="number" id="inventory-item-min-stock" min="0" step="1" inputmode="numeric" value="0">
+
+              <label class="inventory-check">
+                <input type="checkbox" id="inventory-item-restricted" checked>
+                <span data-i18n="inventory.restrictedFieldLabel">Barang terbatas (perlu izin khusus untuk dipinjam)</span>
+              </label>
+
+              <label class="inventory-check hidden" id="inventory-item-active-row">
+                <input type="checkbox" id="inventory-item-active" checked>
+                <span data-i18n="inventory.activeFieldLabel">Barang aktif</span>
+              </label>
+
+              <p id="inventory-item-hint" class="text-muted small" data-i18n="inventory.stockHint">
+                Stok tidak diisi di sini: angka stok hanya berubah lewat stok opname, supaya setiap perubahan punya berita acara.
+              </p>
+
+              <div class="panel-actions">
+                <button type="submit" class="btn btn-primary btn-sm" data-i18n="inventory.saveItem">Simpan Barang</button>
+                <button type="button" id="btn-inventory-item-cancel" class="btn btn-ghost btn-sm hidden" data-i18n="common.cancel">Batal</button>
+              </div>
+            </form>
+          </div>
+
+          <h4 class="members-subtitle" data-i18n="inventory.stocktakeTitle">Stok Opname</h4>
+
+          <div id="inventory-stocktake-box" class="hidden">
+            <form id="inventory-stocktake-form" class="form-group inventory-form">
+              <label for="inventory-stocktake-period" data-i18n="inventory.stocktakePeriodLabel">Periode (mis. Desember 2026)</label>
+              <input type="text" id="inventory-stocktake-period" maxlength="60" autocomplete="off">
+
+              <label for="inventory-stocktake-notes" data-i18n="inventory.stocktakeNotesLabel">Catatan (opsional)</label>
+              <input type="text" id="inventory-stocktake-notes" maxlength="200" autocomplete="off">
+
+              <div class="panel-actions">
+                <button type="submit" class="btn btn-primary btn-sm" data-i18n="inventory.stocktakeCreate">Mulai Opname</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="inventory-stocktakes" class="members-list inventory-stocktakes"></div>
+          <div id="inventory-stocktake-detail" class="inventory-detail hidden"></div>
+        </div>
+
         <div class="invite-accept-box" id="invite-accept-box">
           <h3 data-i18n="invite.title">Punya Kode Undangan?</h3>
           <p class="text-muted small" data-i18n="invite.hint">Tempel kode yang Anda terima dari pengurus lembaga untuk bergabung.</p>
@@ -736,6 +901,10 @@
     </footer>
   </div>
 
+  <!-- Panel inventaris hidup di modulnya sendiri dan dimuat SEBELUM app.js:
+       app.js memanggil `AmanahInventory.open()`/`wire()`, jadi modulnya harus
+       sudah ada saat skrip itu berjalan. -->
+  <script src="src/inventory-ui.js" defer></script>
   <script src="src/app.js" defer></script>
 </body>
 </html>

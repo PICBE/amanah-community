@@ -63,14 +63,14 @@ try {
     { timeout: 8000 }
   );
 
-  // Beri peran PLATFORM_OWNER langsung di DB lokal, lalu muat ulang.
-  // Server dev memegang file DB yang sama, jadi buka dengan busy_timeout dan
-  // ulangi bila sesekali SQLITE_BUSY muncul.
+  // Beri peran PLATFORM_OWNER langsung di DB uji disposable milik run ini,
+  // lalu muat ulang. Server dev memegang file yang sama, jadi buka dengan
+  // busy_timeout dan ulangi bila sesekali SQLITE_BUSY muncul.
   async function beriPeran(userEmail, peran) {
     for (let i = 0; i < 10; i++) {
       let db;
       try {
-        db = new DatabaseSync('.local/dev.sqlite');
+        db = new DatabaseSync(srv.dbFile);
         db.exec('PRAGMA busy_timeout = 3000;');
         const user = db.prepare('SELECT id FROM users WHERE email = ?').get(userEmail);
         if (!user) throw new Error('pengguna belum tersimpan');

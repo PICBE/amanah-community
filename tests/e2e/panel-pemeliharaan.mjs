@@ -67,12 +67,13 @@ try {
   const panelTersembunyi = await page.$eval('#maintenance-panel', (el) => el.classList.contains('hidden'));
   cek('akun biasa tidak melihat panel Pemeliharaan', panelTersembunyi);
 
-  // Beri peran lewat DB lokal (server dev memegang file yang sama).
+  // Beri peran lewat DB uji disposable milik run ini (server dev memegang file
+  // yang sama).
   async function beriPeran(userEmail, peran) {
     for (let i = 0; i < 10; i++) {
       let db;
       try {
-        db = new DatabaseSync('.local/dev.sqlite');
+        db = new DatabaseSync(srv.dbFile);
         db.exec('PRAGMA busy_timeout = 3000;');
         const user = db.prepare('SELECT id FROM users WHERE email = ?').get(userEmail);
         if (!user) throw new Error('pengguna belum tersimpan');
