@@ -2469,8 +2469,11 @@ async function handleApiRequest(request, env, url, ctx) {
       });
 
       /* ------------------------------------------------------- santri */
+      // Izin daftar adalah `student:view_all` (enumerasi seluruh unit), BUKAN
+      // `student:view`. Wali memegang `student:view` tetapi tidak boleh
+      // mengenumerasi santri lain; jalurnya adalah rute per-anak di bawah.
       if (url.pathname === '/api/education/students' && request.method === 'GET') {
-        const guard = await educationGuard({ permission: 'student:view' });
+        const guard = await educationGuard({ permission: 'student:view_all' });
         if (!guard.ok) return guard.response;
 
         const { students, limit, offset } = await educationService.listStudents({
@@ -2479,6 +2482,56 @@ async function handleApiRequest(request, env, url, ctx) {
           ...educationPaging()
         });
         return jsonResponse({ success: true, data: { students, limit, offset } }, 200, baseHeaders);
+      }
+
+      /* -------------------------------------------------- santri per-anak */
+      // GET /api/education/students/:id
+      //
+      // Satu santri plus kelas aktifnya. Dua jalur masuk, satu aturan tolak:
+      //
+      //   - STAF  (memegang `student:view_all`): santri harus berada di
+      //     organisasi DAN unit konteks. Itu sudah dijamin `getStudentById()`
+      //     karena kedua kolom itu ada di WHERE.
+      //   - WALI  (tidak memegang `student:view_all`): selain harus lolos
+      //     saringan tenant yang sama, ia harus tercatat di `student_guardians`
+      //     dengan status ACTIVE untuk santri itu.
+      //
+      // SEMUA penolakan memakai 404, termasuk "santri itu ada tapi di unit
+      // lain". 403 akan memberi tahu penyerang bahwa id tersebut hidup di
+      // suatu tempat; 404 tidak membedakan "tidak ada" dari "bukan milik Anda".
+      // Itu sebabnya `getStudentById()` dipanggil SEBELUM cabang staf/wali:
+      // santri di luar konteks menjadi null dan berhenti di gerbang pertama.
+      const santriPerAnak = url.pathname.match(/^\/api\/education\/students\/([^/]+)$/);
+      if (santriPerAnak && request.method === 'GET') {
+        const guard = await educationGuard({ permission: 'student:view' });
+        if (!guard.ok) return guard.response;
+
+        const studentId = decodeURIComponent(santriPerAnak[1]);
+        const tidakDitemukan = () =>
+          jsonResponse({ success: false, error: 'Santri tidak ditemukan' }, 404, baseHeaders);
+
+        const student = await educationService.getStudentById({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          studentId
+        });
+        if (!student) return tidakDitemukan();
+
+        const staff = await rbacService.hasPermission(
+          session.user.id,
+          guard.context.unitId,
+          'student:view_all'
+        );
+        if (!staff) {
+          const wali = await educationService.isGuardianOf({
+            userId: session.user.id,
+            studentId: student.id
+          });
+          if (!wali) return tidakDitemukan();
+        }
+
+        const kelas = await educationService.getActiveClass({ studentId: student.id });
+        return jsonResponse({ success: true, data: { ...student, kelas: kelas || null } }, 200, baseHeaders);
       }
 
       /* -------------------------------------------------------- kelas */

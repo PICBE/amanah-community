@@ -118,6 +118,95 @@ export class EducationService {
   }
 
   /**
+   * Satu santri di dalam konteks tenant.
+   *
+   * `organization_id`/`unit_id` ada di WHERE, bukan di JavaScript: santri milik
+   * unit lain tidak pernah terambil ke memori proses, dan pemanggil menerima
+   * `null` — bukan baris milik orang lain.
+   *
+   * Kolom minimum, sama dengan daftar: tanpa `notes`, `guardian_consent_*`,
+   * `photo_ref`. Data kontak wali memang tidak ada di tabel ini (0030).
+   *
+   * @returns {Promise<object|null>}
+   */
+  async getStudentById({ organizationId, unitId, studentId } = {}) {
+    const konteks = pastikanKonteks({ organizationId, unitId });
+    if (typeof studentId !== 'string' || studentId.trim() === '') {
+      throw new EducationError('Id santri wajib ada untuk membaca data santri', 400);
+    }
+
+    const row = await this.db
+      .prepare(
+        `SELECT id, registration_no, full_name, nickname, gender, status
+         FROM students
+         WHERE organization_id = ? AND unit_id = ? AND id = ?
+         LIMIT 1`
+      )
+      .bind(konteks.organizationId, konteks.unitId, studentId.trim())
+      .first();
+
+    return row || null;
+  }
+
+  /**
+   * Apakah `userId` adalah wali sah (status ACTIVE) dari `studentId`?
+   *
+   * Hanya `ACTIVE` yang dihitung: hubungan yang sudah dicabut (`REVOKED`)
+   * tidak boleh lagi membuka data anak. `organization_id` sengaja tidak ikut
+   * disaring karena kolom itu ada di baris hubungan, bukan penentu hak akses;
+   * isolasi tenant sudah ditegakkan oleh `getStudentById()` sebelum fungsi ini
+   * dipanggil di rute.
+   *
+   * @returns {Promise<boolean>}
+   */
+  async isGuardianOf({ userId, studentId } = {}) {
+    if (typeof userId !== 'string' || userId.trim() === '') return false;
+    if (typeof studentId !== 'string' || studentId.trim() === '') return false;
+
+    const row = await this.db
+      .prepare(
+        `SELECT 1 AS ok
+         FROM student_guardians
+         WHERE guardian_user_id = ? AND student_id = ? AND status = 'ACTIVE'
+         LIMIT 1`
+      )
+      .bind(userId.trim(), studentId.trim())
+      .first();
+
+    return Boolean(row);
+  }
+
+  /**
+   * Kelas aktif satu santri, atau `null` bila belum/tidak lagi terdaftar.
+   *
+   * `class_enrollments.status` sah: ACTIVE/MOVED/LEFT (0030). Hanya ACTIVE
+   * yang berarti "kelas saat ini"; baris MOVED/LEFT adalah riwayat. Santri
+   * boleh berada di lebih dari satu kelas aktif berbeda (mis. kelas reguler
+   * dan kelas tahfiz), jadi urutan dibuat tetap dan baris pertama diambil.
+   *
+   * @returns {Promise<object|null>}
+   */
+  async getActiveClass({ studentId } = {}) {
+    if (typeof studentId !== 'string' || studentId.trim() === '') {
+      throw new EducationError('Id santri wajib ada untuk membaca kelas aktif', 400);
+    }
+
+    const row = await this.db
+      .prepare(
+        `SELECT c.id, c.code, c.name, c.grade_level, c.academic_year_id
+         FROM class_enrollments e
+         JOIN classes c ON c.id = e.class_id
+         WHERE e.student_id = ? AND e.status = 'ACTIVE'
+         ORDER BY c.academic_year_id ASC, c.code ASC, c.id ASC
+         LIMIT 1`
+      )
+      .bind(studentId.trim())
+      .first();
+
+    return row || null;
+  }
+
+  /**
    * Daftar kelas satu unit.
    *
    * Kolom: id, code, name, grade_level, academic_year_id, is_active.

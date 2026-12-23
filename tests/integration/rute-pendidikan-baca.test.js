@@ -359,15 +359,29 @@ describe('Security: rute baca pendidikan disaring per unit dan organisasi', () =
 
   /* ==================================== (g)-(h) pemisahan student/class */
 
-  it('(g) `student:view` tanpa `class:view`: 200 di /students, 403 di /classes', async () => {
-    const { tokenWali } = await duniaDasar();
+  it('(g) izin enumerasi santri dan izin baca kelas INDEPENDEN: 200 di /students, 403 di /classes', async () => {
+    // Seed memberi `student:view_all` (0040) dan `class:view` (0039) kepada
+    // lima peran staf yang SAMA, jadi tidak ada aktor bawaan yang memegang satu
+    // izin saja. Keadaan itu dibuat di sini, bukan di seed.
+    const { tokenPemilik } = await duniaDasar();
 
-    const santri = await apiCall(`/api/education/students?unit_id=${ID.unitA}`, { token: tokenWali });
-    assert.equal(santri.status, 200, 'WALI memegang student:view');
+    // Mutasi izin disengaja: seed memberi class:view dan student:view_all bersama-sama;
+    // DELETE hanya di DB :memory: tes ini untuk menguji independensi izin.
+    const dicabut = db.prepare(
+      `DELETE FROM role_permissions
+       WHERE role_id = ? AND permission_id = 'p_class_view'`
+    ).bind(roleId('OWNER')).run();
+    assert.equal(dicabut.meta.changes, 1, 'prasyarat: OWNER memang memegang class:view sebelum dicabut');
 
-    const kelas = await apiCall(`/api/education/classes?unit_id=${ID.unitA}`, { token: tokenWali });
-    assert.equal(kelas.status, 403, 'WALI tidak memegang class:view');
-    assert.ok(!kelas.data.data);
+    // `hasPermission()` membaca `role_permissions` pada setiap permintaan (tidak
+    // ada cache di memori), jadi penghapusan di atas langsung berlaku.
+    const santri = await apiCall(`/api/education/students?unit_id=${ID.unitA}`, { token: tokenPemilik });
+    assert.equal(santri.status, 200, 'OWNER masih memegang student:view_all');
+    assert.equal(santri.data.data.students.length, 3);
+
+    const kelas = await apiCall(`/api/education/classes?unit_id=${ID.unitA}`, { token: tokenPemilik });
+    assert.equal(kelas.status, 403, 'class:view sudah dicabut: rute kelas harus menolak');
+    assert.ok(!kelas.data.data, 'tidak ada daftar kelas dalam penolakan');
   });
 
   it('(h) allowlist peran: role_unit_guardian ditolak 403 pada /classes', async () => {
@@ -389,9 +403,23 @@ describe('Security: rute baca pendidikan disaring per unit dan organisasi', () =
     const kelas = await apiCall(`/api/education/classes?unit_id=${ID.unitA}`, { token });
     assert.equal(kelas.status, 403);
 
-    // Status /students dilaporkan apa adanya: WALI memang memegang student:view.
+    // Sejak 0040, rute daftar memakai `student:view_all` yang TIDAK dipetakan
+    // ke WALI: daftar santri satu unit adalah enumerasi, bukan hak wali.
     const santri = await apiCall(`/api/education/students?unit_id=${ID.unitA}`, { token });
-    assert.equal(santri.status, 200);
+    assert.equal(santri.status, 403);
+    assert.ok(!santri.data.data, 'tidak ada daftar santri dalam penolakan');
+  });
+
+  it('(h-b) wali memanggil daftar /api/education/students: 403', async () => {
+    // Wali memegang `student:view` (jalur per-anak), tetapi bukan
+    // `student:view_all`. Daftar santri harus tertutup baginya.
+    const { tokenWali } = await duniaDasar();
+
+    const res = await apiCall(`/api/education/students?unit_id=${ID.unitA}`, { token: tokenWali });
+
+    assert.equal(res.status, 403);
+    assert.equal(res.data.success, false);
+    assert.ok(!res.data.data, 'tidak ada daftar santri dalam penolakan');
   });
 
   /* ============================ (i)-(k) penurunan unit */
