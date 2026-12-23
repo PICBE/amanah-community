@@ -354,7 +354,7 @@
     'institution.PESANTREN': 'Pondok Pesantren',
     'institution.COMMUNITY': 'Komunitas Warga',
     'institution.RT_RW': 'RT / RW',
-    'institution.SOCIAL_ORGANIZATION': 'Organisasi Sosial',
+    'institution.SOCIAL_ORGANIZATION': 'Organisasi sosial, kemanusiaan, bencana, dan lainnya',
     'institution.OTHER': 'Lainnya',
 
     /* ---------- Pesan status & galat ---------- */
