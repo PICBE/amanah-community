@@ -160,6 +160,207 @@ konfigurasi):
 
 ---
 
+---
+
+# Bagian U1 — Kueri prasyarat 0038 dan rancangan seed instalasi pertama
+
+**RENCANA — BELUM DIEKSEKUSI. Tidak ada kueri di bawah ini yang sudah dijalankan
+pada DB mana pun.**
+
+## U1.1 Kueri prasyarat `0038` — siap dieksekusi, belum dijalankan
+
+Dijalankan **sebelum** migrasi `0038`, pada DB tujuan, setelah backup.
+
+**(a) Baris yatim `class_sessions`**
+
+```sql
+SELECT COUNT(*) FROM class_sessions cs
+  LEFT JOIN classes c ON c.id = cs.class_id
+  LEFT JOIN organizations o ON o.id = cs.organization_id
+  WHERE c.id IS NULL OR o.id IS NULL;
+```
+
+**(b) Duplikat `ACTIVE` pada `class_enrollments`**
+
+```sql
+SELECT class_id, student_id, COUNT(*) FROM class_enrollments
+  WHERE status = 'ACTIVE' GROUP BY class_id, student_id HAVING COUNT(*) > 1;
+```
+
+**(c) Integritas foreign key**
+
+```sql
+PRAGMA foreign_key_check;
+```
+
+Hasil yang diharapkan: (a) `0`, (b) tanpa baris, (c) tanpa baris. Bila tidak,
+migrasi `0038` **ditahan** sampai data dibersihkan.
+
+## U1.2 Rancangan seed — bentuk data yang dibutuhkan
+
+| Tabel | Kolom wajib yang terisi | Catatan skema |
+| --- | --- | --- |
+| `users` | `id`, `password_hash`, `full_name`, `email` **atau** `phone` | `CHECK (email IS NOT NULL OR phone IS NOT NULL)`; `email` UNIQUE |
+| `organizations` | `id`, `code`, `name`, `created_by_user_id` | `code` UNIQUE; `created_by_user_id` **NOT NULL** + FK → `users(id)` |
+| `organization_units` | `id`, `organization_id`, `code`, `name`, `institution_type` | `UNIQUE(organization_id, code)`; `institution_type` dibatasi CHECK (16 nilai, lihat U1.6) |
+| `memberships` | `id`, `user_id`, `unit_id`, `role_id`, `status` | `UNIQUE(user_id, unit_id, role_id)`; `status` ∈ `ACTIVE/INVITED/SUSPENDED/RESIGNED` |
+| `academic_years` | `id`, `organization_id`, `unit_id`, `code`, `starts_on`, `ends_on`, `is_active` | `CHECK (ends_on > starts_on)`; `UNIQUE(organization_id, unit_id, code)` |
+
+`roles` **tidak** di-seed: lihat U1.4.
+
+## U1.3 Urutan seed terkoreksi (menggantikan urutan lama)
+
+```
+users → organizations → organization_units → memberships → academic_years
+```
+
+**Alasan eksplisit:** `organizations.created_by_user_id` bersifat `NOT NULL` dan
+berkunci asing ke `users(id)`, sehingga baris `users` **wajib** ada lebih dulu.
+Urutan lama pada instruksi Controller sebelumnya
+(`organizations → organization_units → users → memberships → academic_years`)
+**tidak dapat dieksekusi** dan **DIBATALKAN** oleh bagian ini.
+
+Alternatif bila pemilik tetap ingin organisasi ditulis lebih dulu: satu
+transaksi dengan `PRAGMA defer_foreign_keys = ON`. Itu **tidak** dipilih karena
+transaksi tertunda menyembunyikan pelanggaran FK sampai COMMIT dan membuat
+kegagalan lebih sulit dibaca.
+
+## U1.4 `roles` — tidak di-seed, sudah dipenuhi migrasi `0001`
+
+Migrasi `0001_sprint1_foundation.sql` sudah menulis baris peran, di antaranya:
+
+- `role_platform_owner` / kode `PLATFORM_OWNER` / scope `PLATFORM` (baris 147),
+- `role_unit_owner` / kode `OWNER` / scope `UNIT` (baris 151).
+
+Seed cukup **merujuk** `roles.id` yang sudah ada (`role_unit_owner` untuk admin
+unit). Menulis ulang `roles` adalah pekerjaan skema, bukan seed, dan akan
+bertabrakan dengan `code UNIQUE`.
+
+## U1.5 Mekanisme: skrip Node idempotent di `scripts/`, BUKAN migrasi
+
+Dipilih **skrip Node idempotent** di `scripts/` karena:
+
+- seed bukan skema: memasukkan data awal ke `migrations/` akan mengotori riwayat
+  migrasi dan membuat `schema_migrations` mengklaim sesuatu yang bukan DDL;
+- skrip Node bisa memakai `D1DatabaseAdapter` yang sudah ada, bisa mencetak
+  ringkasan, dan bisa menolak jalan bila datanya sudah ada;
+- nilai yang belum diputuskan pemilik (U1.7) bisa dibaca dari argumen/`env`,
+  sesuatu yang tidak mungkin dilakukan berkas `.sql` statis.
+
+Skrip ini **belum dibuat** pada paket ini; batas keras melarang membuat berkas
+yang dapat dieksekusi. Nama yang diusulkan: `scripts/seed-instalasi-pertama.mjs`.
+
+## U1.6 Idempotensi
+
+Setiap `INSERT` wajib memakai salah satu pola berikut:
+
+1. `INSERT OR IGNORE INTO ...` mengandalkan kunci unik yang sudah ada
+   (`organizations.code`, `UNIQUE(organization_id, code)` pada unit,
+   `UNIQUE(user_id, unit_id, role_id)` pada memberships,
+   `UNIQUE(organization_id, unit_id, code)` pada academic_years, dan `users.email`);
+2. `INSERT ... SELECT ... WHERE NOT EXISTS (SELECT 1 ...)` seperti yang sudah
+   dipakai `platformStaffBootstrap.js`.
+
+Konsekuensi yang harus disadari: `INSERT OR IGNORE` **menelan** pelanggaran FK
+dan CHECK juga, bukan hanya duplikat. Karena itu skrip harus menutup dengan
+verifikasi (U1.7) dan gagal keras bila jumlah baris tidak sesuai harapan.
+
+Menjalankan skrip dua kali **tidak boleh** menambah baris dan **tidak boleh**
+mengubah id baris yang sudah ada.
+
+## U1.7 Verifikasi pasca-seed
+
+Membuktikan admin bisa login dan unit aktif:
+
+```sql
+-- 1. user admin ada dan aktif
+SELECT id, email, is_active FROM users WHERE lower(email) = lower(:ADMIN_EMAIL);
+-- harapan: 1 baris, is_active = 1
+
+-- 2. unit aktif di bawah organisasi
+SELECT u.id, u.code, u.institution_type, u.is_active, o.code AS org_code
+  FROM organization_units u JOIN organizations o ON o.id = u.organization_id
+  WHERE o.code = :ORGANISASI_CODE AND u.is_active = 1;
+-- harapan: tepat 1 baris untuk unit awal
+
+-- 3. keanggotaan admin memegang peran OWNER yang aktif
+SELECT m.id, m.status, r.code AS role_code
+  FROM memberships m JOIN roles r ON r.id = m.role_id
+  WHERE m.user_id = :ADMIN_USER_ID AND m.unit_id = :UNIT_ID;
+-- harapan: 1 baris, status ACTIVE, role_code OWNER
+
+-- 4. tahun ajaran aktif
+SELECT code, starts_on, ends_on, is_active FROM academic_years
+  WHERE organization_id = :ORG_ID AND is_active = 1;
+-- harapan: 1 baris, starts_on < ends_on
+```
+
+Login sungguhan baru bisa dibuktikan setelah deploy: `POST` ke rute login dengan
+`ADMIN_EMAIL` + kata sandi yang di-set pemilik, lalu satu halaman memakai sesi
+itu. Verifikasi SQL di atas hanya membuktikan **prasyarat** login terpenuhi.
+
+## U1.8 Placeholder — wajib diisi pemilik, JANGAN ditebak
+
+| Placeholder | Dipakai untuk | Kolom |
+| --- | --- | --- |
+| `<ISI-OLEH-PEMILIK: ORGANISASI_NAMA>` | nama lembaga | `organizations.name` |
+| `<ISI-OLEH-PEMILIK: ORGANISASI_CODE>` | kode unik lembaga | `organizations.code` |
+| `<ISI-OLEH-PEMILIK: ADMIN_EMAIL>` | email admin pertama | `users.email` |
+| `<ISI-OLEH-PEMILIK: TAHUN_AJARAN_NAMA>` | label tahun ajaran | `academic_years.name` |
+| `<ISI-OLEH-PEMILIK: TAHUN_AJARAN_RENTANG>` | `starts_on`/`ends_on`, format `YYYY-MM-DD` | `academic_years.starts_on`, `.ends_on` |
+| `<ISI-OLEH-PEMILIK: UNIT_INSTITUTION_TYPE>` | salah satu dari 16 nilai CHECK (U1.9) | `organization_units.institution_type` |
+
+Tidak ada satu pun nilai tebakan di dokumen ini. Skrip seed harus **menolak
+jalan** selama salah satu placeholder masih berbentuk `<ISI-OLEH-PEMILIK: ...>`.
+
+## U1.9 Daftar lengkap `institution_type` (16 nilai, dari `migrations/0001`)
+
+`MASJID`, `MUSHOLA`, `TPQ`, `TPA`, `LPQ_OTHER`,
+`MADRASAH_FORMAL_MI`, `MADRASAH_FORMAL_MTS`, `MADRASAH_FORMAL_MA`,
+`MADRASAH_DINIYAH_ULA`, `MADRASAH_DINIYAH_WUSTHA`, `MADRASAH_DINIYAH_ULYA`,
+`PESANTREN`, `COMMUNITY`, `RT_RW`, `SOCIAL_ORGANIZATION`, `OTHER`.
+
+Jumlah: **16**. Dihitung dari klausa
+`CHECK (institution_type IN (...))` di `migrations/0001_sprint1_foundation.sql`.
+
+Asal angka 16 pada tes suite A: `tests/unit/education-schema.test.js:868`
+(judul `16 institution_type di organization_units (0001) tersedia & divalidasi
+CHECK`) berisi daftar 16 string yang **ditulis ulang di dalam tes**, menyisipkan
+satu unit per tipe, lalu meng-assert `COUNT(*) === 16`. Jadi tes itu membuktikan
+**keenam belas nilai diterima** oleh CHECK dan nilai di luar daftar ditolak — ia
+**tidak** membaca klausa CHECK dan **tidak** membuktikan skema berisi tepat 16
+nilai. Menambah nilai ke-17 di migrasi tidak akan membuat tes ini gagal.
+
+## U1.10 Inventaris `scripts/bootstrap-owner.mjs` (baca-saja)
+
+**Sudah ditangani**
+
+- Menjadikan satu akun `users` (yang **sudah ada**) sebagai `PLATFORM_OWNER`.
+- `INSERT` ke **`platform_staff`** (baris 92 dan 173 di
+  `src/modules/platform/platformStaffBootstrap.js`) dan ke
+  **`platform_audit_log`** (baris 96 dan 181), dengan penanda
+  `BOOTSTRAP_FIRST_OWNER` dan `granted_by` NULL.
+- **Idempotent**: `INSERT ... WHERE NOT EXISTS (SELECT 1 FROM platform_staff
+  WHERE role_code = 'PLATFORM_OWNER')`; bila sudah ada `PLATFORM_OWNER` siapa
+  pun, skrip menolak jalan dan tidak menulis apa pun.
+- Pengaman: menolak bila `HEFESTO_TARGET_ENV` bukan `production`, menolak dari
+  pipeline CI, meminta email diketik ulang, dan tidak pernah membaca/mencetak
+  kata sandi.
+
+**Belum ditangani (di luar cakupannya)**
+
+- Membuat baris `users` — skrip hanya `SELECT` user lewat email; bila email
+  belum ada, tidak ada yang dibuat.
+- `organizations` — tidak disentuh sama sekali.
+- `organization_units` — tidak disentuh.
+- `memberships` — tidak disentuh; jadi admin unit belum memegang peran `OWNER`.
+- `academic_years` — tidak disentuh.
+
+**Pembagian kerja yang disarankan:** `bootstrap-owner.mjs` tetap menjadi satu-
+satunya jalan membuat `PLATFORM_OWNER`; skrip seed baru hanya mengurus
+`users` (bukan platform staff) → `organizations` → `organization_units` →
+`memberships` → `academic_years`.
+
 ## Blocker tersisa sebelum deploy bisa dieksekusi
 
 1. `database_id` tiruan di `wrangler.jsonc` (TEMUAN 1) — butuh perubahan berkas
