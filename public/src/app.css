@@ -1534,3 +1534,640 @@ textarea {
   .support-detail-head { gap: 0.35rem; }
   .support-detail-head .btn-ghost { margin-left: 0; }
 }
+
+/* ---------- Buku Kas (finance panel) ----------
+   Ditulis dengan token warna yang sama seperti panel anggota supaya buku kas
+   tidak terlihat seperti tempelan dari aplikasi lain. Semua kelas di bawah
+   dipakai langsung oleh app.js: finance-accounts, finance-account-item,
+   finance-tx (is-in/is-out/is-transfer), finance-tx-status (st-STATUS) dan
+   finance-tx-actions. */
+
+.finance-panel {
+  /* Panel ini panjang: akun + formulir + daftar mutasi. */
+  max-height: none;
+}
+
+.finance-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.finance-account-item {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary-light, #2d8a68);
+  border-radius: var(--radius);
+  background: #fff;
+  padding: 0.55rem 0.65rem;
+}
+
+.finance-account-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.finance-account-head strong {
+  font-size: 0.92rem;
+  word-break: break-word;
+}
+
+.finance-account-code {
+  flex: 0 0 auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  background: var(--secondary);
+  border-radius: 4px;
+  padding: 0.05rem 0.35rem;
+}
+
+.finance-account-item p {
+  margin-top: 0.15rem;
+}
+
+/* Formulir: kolom bertumpuk seperti form lain, tapi select/input tidak
+   melebar keluar panel di layar sempit. */
+.finance-form select,
+.finance-form input {
+  width: 100%;
+  max-width: 100%;
+}
+
+.finance-form label.is-required::after {
+  content: " *";
+  color: var(--danger);
+}
+
+.finance-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.finance-filter select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Satu baris mutasi. Warna sisi kiri menandai arah dana tanpa perlu label
+   tambahan: hijau masuk, merah keluar, netral untuk pindah buku. */
+.finance-tx {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+  padding: 0.6rem;
+}
+
+.finance-tx.is-in {
+  border-left-color: var(--success);
+}
+
+.finance-tx.is-out {
+  border-left-color: var(--danger);
+}
+
+.finance-tx.is-transfer {
+  border-left-color: var(--text-muted);
+}
+
+.finance-tx-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.finance-tx-amount {
+  font-size: 0.98rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  /* Tanpa isolasi, di tata letak RTL tanda +/− terlempar ke ujung kanan
+     ("Rp 150.000 +"). Nominal selalu dibaca kiri-ke-kanan. */
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+
+.finance-tx.is-in .finance-tx-amount {
+  color: #15803d;
+}
+
+.finance-tx.is-out .finance-tx-amount {
+  color: #b91c1c;
+}
+
+.finance-tx-desc {
+  margin-top: 0.15rem;
+  font-size: 0.88rem;
+  word-break: break-word;
+}
+
+/* Label status: satu warna per status, sama untuk semua bahasa. */
+.finance-tx-status {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.finance-tx-status.st-DRAFT {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.finance-tx-status.st-PENDING {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.finance-tx-status.st-APPROVED {
+  background: #d1fae5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+.finance-tx-status.st-REJECTED {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.finance-tx-status.st-VOID {
+  background: #e5e7eb;
+  border-color: #d1d5db;
+  color: #4b5563;
+  text-decoration: line-through;
+}
+
+.finance-tx-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+/* Di RTL garis penanda arah dana pindah ke kanan: di kiri ia jatuh di akhir
+   baris dan terbaca sebagai pemisah, bukan sebagai penanda. */
+html[dir="rtl"] .finance-account-item,
+html[dir="rtl"] .finance-tx {
+  border-left-width: 1px;
+  border-right-width: 4px;
+}
+
+html[dir="rtl"] .finance-account-item {
+  border-right-color: var(--primary-light, #2d8a68);
+}
+
+html[dir="rtl"] .finance-tx {
+  border-right-color: var(--border);
+}
+
+html[dir="rtl"] .finance-tx.is-in {
+  border-right-color: var(--success);
+}
+
+html[dir="rtl"] .finance-tx.is-out {
+  border-right-color: var(--danger);
+}
+
+html[dir="rtl"] .finance-tx.is-transfer {
+  border-right-color: var(--text-muted);
+}
+
+@media (max-width: 480px) {
+  .finance-tx-head {
+    align-items: flex-start;
+  }
+
+  .finance-tx-amount {
+    font-size: 0.92rem;
+  }
+
+  .finance-tx-actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
+/* --------------------------------------------------------------------- */
+/* Panel Inventaris                                                      */
+/*                                                                       */
+/* Semua kelas di bawah ini benar-benar dipancarkan                      */
+/* `public/src/inventory-ui.js` atau ada di `index.html`. Basis kartu &  */
+/* daftar memakai `.member-item`/`.members-list`, warna status memakai   */
+/* `.panel-status`, jadi di sini hanya yang khas inventaris.             */
+/*                                                                       */
+/* Nominal WAJIB `direction: ltr` + `unicode-bidi: isolate`: tanpa itu   */
+/* tanda +/− pada selisih terlempar ke ujung baris ketika halaman RTL.   */
+/* --------------------------------------------------------------------- */
+
+/* Saringan bertumpuk, bukan sebaris: di 390 px empat kontrol sebaris
+   saling menghimpit dan labelnya terpotong. */
+.inventory-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.75rem;
+}
+
+.inventory-filter select,
+.inventory-filter input[type='search'] {
+  width: 100%;
+  min-width: 0;
+}
+
+.inventory-filter .panel-actions {
+  margin-top: 0.15rem;
+}
+
+/* Kotak centang: sejajar mendatar dengan teksnya, bukan bertumpuk di atas. */
+.inventory-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  font-weight: 400;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.inventory-check input[type='checkbox'] {
+  flex: 0 0 auto;
+  margin-top: 0.15rem;
+}
+
+/* ------------------------------------------------------- daftar barang */
+
+.inventory-items {
+  margin-bottom: 0.5rem;
+}
+
+/* Garis penanda memakai properti logis supaya otomatis pindah sisi di RTL. */
+.inventory-item {
+  border-inline-start: 3px solid var(--primary-light, #2d8a68);
+}
+
+.inventory-item.is-inactive {
+  opacity: 0.6;
+  border-inline-start-color: var(--border);
+}
+
+.inventory-item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.inventory-item-name {
+  font-size: 0.92rem;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.inventory-item-sku {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.inventory-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.inventory-item-stock,
+.inventory-num,
+.inventory-amount {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+
+.inventory-item-stock {
+  color: inherit;
+  font-weight: 600;
+}
+
+.inventory-item-kind {
+  word-break: break-word;
+}
+
+.inventory-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+}
+
+/* `:empty` muncul saat barang tidak menipis, tidak nonaktif, dan tidak
+   terbatas — tanpa ini tersisa celah kosong selebar kartu. */
+.inventory-item-tags:empty {
+  display: none;
+}
+
+.inventory-tag {
+  border-radius: 999px;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+}
+
+.inventory-tag.is-low {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.inventory-item-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-top: 0.45rem;
+}
+
+/* ------------------------------------------------------- detail barang */
+
+.inventory-detail {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+  padding: 0.6rem;
+  margin-bottom: 0.6rem;
+}
+
+.inventory-detail-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.6rem;
+  margin: 0.4rem 0 0;
+  font-size: 0.82rem;
+}
+
+.inventory-detail-list dt {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.inventory-detail-list dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+/* ---------------------------------------------------------- formulir */
+
+.inventory-form {
+  margin-bottom: 0.75rem;
+}
+
+.inventory-form .panel-actions {
+  margin-top: 0.15rem;
+}
+
+.inventory-empty {
+  margin: 0.4rem 0;
+}
+
+/* -------------------------------------------------------------- opname */
+
+.inventory-stocktakes {
+  margin-bottom: 0.5rem;
+}
+
+.inventory-stocktake {
+  border-inline-start: 3px solid var(--border);
+  padding: 0.5rem 0.6rem;
+}
+
+.inventory-stocktake.is-open {
+  border-inline-start-color: var(--primary-light, #2d8a68);
+  background: #f7fbf9;
+}
+
+.inventory-stocktake-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.inventory-stocktake-no {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+
+.inventory-stocktake-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.inventory-stocktake-open-btn {
+  margin-top: 0.35rem;
+}
+
+.inventory-stocktake-info {
+  margin: 0.25rem 0 0.5rem;
+  word-break: break-word;
+}
+
+/* Chip status opname. Server hanya memancarkan DRAFT dan COMPLETED. */
+.inventory-tx-status {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.inventory-tx-status.st-DRAFT {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.inventory-tx-status.st-COMPLETED {
+  background: #d1fae5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+/* ------------------------------------------------- tabel baris opname */
+
+.inventory-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.inventory-lines {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+  font-size: 0.82rem;
+}
+
+.inventory-lines th {
+  text-align: start;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  padding: 0.3rem 0.25rem;
+}
+
+.inventory-lines td {
+  padding: 0.35rem 0.25rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.inventory-lines tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.inventory-line-name,
+.inventory-line-reason {
+  word-break: break-word;
+}
+
+.inventory-line-reason {
+  color: var(--text-muted);
+}
+
+/* Selisih bukan nol ditebalkan dan diberi warna, supaya mata langsung
+   menemukan baris yang menyimpang tanpa membaca angkanya. */
+.inventory-line.has-difference .inventory-amount {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.inventory-complete-actions {
+  margin-top: 0.5rem;
+}
+
+/* <480 px: tiap baris opname menjadi kartu bertumpuk. Judul kolom
+   disembunyikan secara visual (tetap terbaca pembaca layar) dan tiap sel
+   memakai `data-label` sebagai judul kecil di atas nilainya. */
+@media (max-width: 480px) {
+  .inventory-lines thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .inventory-lines,
+  .inventory-lines tbody,
+  .inventory-lines tr,
+  .inventory-lines td {
+    display: block;
+    width: 100%;
+  }
+
+  .inventory-lines tr {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: #fff;
+    padding: 0.45rem 0.6rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .inventory-lines td {
+    border-bottom: 0;
+    padding: 0.15rem 0;
+    text-align: start;
+  }
+
+  .inventory-lines td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    color: var(--text-muted);
+  }
+
+  /* Sel nominal membawa `direction: ltr` dari aturan di atas, jadi labelnya
+     ikut rata kiri di halaman RTL. Aturan ini mengembalikannya ke kanan. */
+  html[dir='rtl'] .inventory-lines td::before {
+    direction: rtl;
+    text-align: right;
+  }
+
+  /* Baris "belum ada yang dihitung" memakai colspan: tidak punya nilai,
+     jadi labelnya tidak boleh muncul. */
+  .inventory-lines td[colspan]::before {
+    content: none;
+  }
+
+  /* Alasan hanya diisi saat ada selisih; sel kosong tidak perlu barisnya. */
+  .inventory-lines td.inventory-line-reason:empty {
+    display: none;
+  }
+
+  .inventory-num,
+  .inventory-amount {
+    display: block;
+  }
+
+  .inventory-detail-list {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+
+  .inventory-detail-list dt {
+    margin-top: 0.35rem;
+  }
+
+  .inventory-item-actions .btn,
+  .inventory-complete-actions .btn {
+    flex: 1 1 auto;
+  }
+}
