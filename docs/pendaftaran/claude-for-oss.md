@@ -22,9 +22,9 @@ Semua nilai di bawah sudah dicocokkan dengan keadaan repositori pada 2026-12-20.
 | Bahasa pemrograman utama | JavaScript (HTML/CSS tanpa kerangka) |
 | Runtime | Cloudflare Workers + D1 (SQLite) |
 | Jumlah commit di `main` | lihat `git rev-list --count HEAD` |
-| Tes otomatis | 290 tes, semuanya lulus (`npm test`, 2026-12-24) |
-| Berkas tes | 5 unit, 17 integrasi, 15 E2E |
-| Migrasi basis data | 17 berkas SQL bernomor |
+| Tes otomatis | 383 tes di `feat/finance-module` `76a8a85`; 290 di `main` `a560069` (`npm test`, 2026-12-21) |
+| Berkas tes | 8 unit, 21 integrasi, 15 berkas E2E `.mjs` (jalankan manual) |
+| Migrasi basis data | 27 berkas SQL bernomor di cabang ini; 17 di `main` |
 | Bahasa antarmuka | 4 (Indonesia, Inggris, Arab/RTL, Mandarin Sederhana) |
 | Ukuran kode | ±6.300 baris `public/`, ±9.900 baris `src/` + `workers/` |
 | Deployment produksi | **belum ada** |
@@ -65,7 +65,7 @@ Yang **belum** ada dan tidak diklaim ada: pencatatan keuangan/kas, inventaris as
 
 Tumpukan teknologi dipilih karena kendala penggunanya, bukan karena tren: Cloudflare Workers + D1 berarti biaya operasional mendekati nol dan tidak ada server yang harus dirawat sendiri oleh lembaga dengan anggaran terbatas. PWA dipilih agar dapat dipasang tanpa toko aplikasi, karena banyak pengurus memakai perangkat kelas bawah dengan penyimpanan terbatas.
 
-Status hari ini: tahap awal, fondasi Sprint 1–5, 290 tes otomatis lulus, belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi. (Angka 319 hanya berlaku bila WIP Exa ikut ter-commit di working tree; baseline murni = 290.)
+Status hari ini: tahap awal, fondasi Sprint 1–5, 383 tes otomatis lulus di cabang kerja (`main` = 290), belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi.
 
 ## 4. Draf «How are you backed?»
 
@@ -98,8 +98,8 @@ Tidak ada satu pun butir di bawah yang bisa diselesaikan dari dalam repositori.
 
 Bukan syarat, tetapi menaikkan peluang karena peninjau membuka repositori:
 
-- **Tanpa CI, tidak ada bukti tes di halaman repo.** Folder `.github/` belum ada, jadi angka "290 tes lulus" hanya klaim tertulis. Satu workflow yang menjalankan `npm test` mengubahnya menjadi centang hijau yang dapat diverifikasi peninjau.
-- **Belum ada rilis bertag.** `git tag` kosong dan tidak ada GitHub Release. Tag `v0.1.0` memberi peninjau satu titik waktu yang pasti untuk dibaca, dan memenuhi unsur "rilis" pada syarat aktivitas 90 hari.
+- **CI yang menjalankan tes sudah ada.** Workflow `test` (`.github/workflows/test.yml`, commit `a560069` di `main`) menjalankan `npm test` pada setiap push ke `main` dan setiap pull request; run pertamanya (2026-12-20) selesai sukses. Centang hijaunya membuktikan **290 tes di `main`**. Angka 383 berasal dari cabang `feat/finance-module` yang belum di-merge dan belum pernah lewat CI, jadi jangan mengutipnya sebagai hasil CI sampai cabang itu masuk `main`.
+- **Belum ada GitHub Release.** Tag `v0.1.0` sudah ada di `main` dan sudah ter-push ke origin (`git ls-remote --tags`), tetapi `gh release list` kosong dan `gh release view v0.1.0` menjawab *release not found*. Menerbitkan Release dari tag itu memberi peninjau satu titik waktu yang pasti untuk dibaca dan memenuhi unsur "rilis" pada syarat aktivitas 90 hari.
 - **`homepage` repositori menunjuk ke repositori itu sendiri**, bukan ke situs. Setelah `site/` benar-benar terbit di domain, ganti field ini.
 - **Deployment staging.** Selama belum ada URL yang hidup, deskripsi repo tetap berakhir dengan "no production deployment yet". Satu instance D1 staging sudah cukup untuk mengubah kalimat itu.
 

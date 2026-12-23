@@ -71,7 +71,7 @@ Teks berikut adalah kerangka untuk pemilik kembangkan dengan kata-kata sendiri. 
 >
 > Signifikansi ekosistemnya bukan pada ketergantungan teknis bagi pengembang lain, melainkan pada jenis pengguna yang dilayani: lembaga kecil dengan pengurus bergiliran, perangkat sederhana, dan koneksi tidak stabil. Kode dirancang untuk berjalan di Cloudflare Workers dengan basis data D1 — biaya operasional mendekati nol dan tanpa server yang harus dirawat, sehingga lembaga dengan anggaran terbatas dapat menjalankannya sendiri. PWA dipilih agar dapat dipasang tanpa toko aplikasi.
 >
-> Proyek berada pada tahap awal: fondasi Sprint 1–5, 290 tes otomatis lulus, belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi. Fitur keuangan/kas, inventaris, dan wakaf masih rencana, bukan fitur yang sudah ada. Domain resmi telah ditetapkan di https://amanah-community.com/ dan aplikasi direncanakan pada https://app.amanah-community.com/.
+> Proyek berada pada tahap awal: fondasi Sprint 1–5, 383 tes otomatis lulus di cabang kerja (`main` = 290), belum ada deployment produksi dan belum ada pengguna aktif yang terverifikasi. Fitur keuangan/kas, inventaris, dan wakaf masih rencana, bukan fitur yang sudah ada. Domain resmi telah ditetapkan di https://amanah-community.com/ dan aplikasi direncanakan pada https://app.amanah-community.com/.
 >
 > Lisensi yang dipilih adalah MIT (lihat `LICENSE`).
 

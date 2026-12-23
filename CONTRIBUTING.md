@@ -29,9 +29,9 @@ Semua perubahan harus lulus tes sebelum diajukan.
 npm test
 ```
 
-Per 2026-12-24 suite berisi 290 tes dan semuanya lulus. Jangan mengirim perubahan yang menurunkan angka itu, dan jangan menonaktifkan tes dengan `skip` untuk membuat suite hijau.
+Di commit `76a8a85` (cabang ini) suite berisi 383 tes dan semuanya lulus. Jangan mengirim perubahan yang menurunkan angka itu, dan jangan menonaktifkan tes dengan `skip` untuk membuat suite hijau.
 
-> Angka 319 hanya berlaku bila WIP Exa ikut ter-commit di working tree; baseline murni = 290.
+> Selalu sebutkan baseline saat mengutip angka tes. `main` (`a560069`) = 290 tes; HEAD cabang `feat/finance-module` (`76a8a85`) = 383 tes; pohon kerja yang memuat perubahan modul keuangan belum di-commit menguji 416 tes. Angka 416 belum masuk `main`, belum lewat CI, dan tidak boleh disebut hasil `main`.
 
 Tes E2E berjalan di atas dev server yang sedang hidup:
 
