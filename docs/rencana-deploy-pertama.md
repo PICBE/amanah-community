@@ -361,6 +361,91 @@ satunya jalan membuat `PLATFORM_OWNER`; skrip seed baru hanya mengurus
 `users` (bukan platform staff) → `organizations` → `organization_units` →
 `memberships` → `academic_years`.
 
+## U1.11 Tiga tingkat lingkungan — rencana, belum dieksekusi
+
+**RENCANA. Tidak satu pun perintah `wrangler` di bagian ini sudah dijalankan, dan
+tidak ada perubahan `wrangler.jsonc`/`package.json` yang dilakukan pada paket ini.**
+
+### (a) Tabel tiga tingkat
+
+| | TINGKAT 1 — lokal | TINGKAT 2 — staging | TINGKAT 3 — produksi |
+| --- | --- | --- | --- |
+| Alat | `wrangler d1 migrations apply --local`, `wrangler dev` | `env.staging` + D1 terpisah di akun Cloudflare | konfigurasi top-level `wrangler.jsonc` |
+| Butuh kredensial Cloudflare | **Tidak** | **Ya** (`wrangler login` milik pemilik) | **Ya** |
+| Butuh data nyata dari pemilik | **Tidak** (placeholder boleh fiktif) | **Ya** — 6 placeholder U1.8 harus terisi | **Ya** |
+| Biaya | **Rp0** (hanya CPU perangkat) | Kuota gratis Cloudflare; **dapat berubah — wajib diverifikasi pemilik** | Kuota produksi + risiko reputasi |
+| Risiko | Nol: state bisa dihapus kapan saja | Sedang: menyentuh akun nyata, D1 kedua, data uji | Tinggi: data nyata, tidak ada jalan kembali tanpa backup |
+
+### (b) TINGKAT 1 — lokal, tanpa akun
+
+Perintah, berurutan:
+
+```bash
+npx wrangler d1 migrations apply <nama-db> --local
+npx wrangler dev
+```
+
+- **Lokasi state:** `.wrangler/state`. Boleh dihapus untuk mengulang dari nol.
+  **JANGAN di-commit** (sudah seharusnya masuk `.gitignore`; verifikasi sebelum
+  menjalankan).
+- **Yang dibuktikan:**
+  1. 28 berkas migrasi (`migrations/0001` … `0038`, dengan celah nomor yang
+     dijelaskan bagian c) berjalan **berurutan tanpa gagal**;
+  2. skrip seed idempotent: dijalankan dua kali, jumlah baris tidak bertambah;
+  3. `PRAGMA foreign_key_check` **kosong** setelah migrasi + seed;
+  4. login admin berhasil dan unit aktif tampil.
+- **Tingkat 1 TIDAK membutuhkan kredensial Cloudflare dan TIDAK membutuhkan
+  keputusan pemilik tentang data nyata.** Nilai `ADMIN_EMAIL` boleh memakai
+  alamat fiktif khusus uji.
+
+### (c) TINGKAT 2 — staging, akun nyata, data uji
+
+Prasyarat dan perubahan yang dibutuhkan (belum dikerjakan):
+
+1. Blok `env.staging` di `wrangler.jsonc` dengan **`d1_databases` binding sendiri**
+   dan `database_id` **terpisah** yang dibuat lewat `wrangler d1 create`.
+2. `env.staging.vars.ENVIRONMENT = "staging"`.
+
+Perintah:
+
+```bash
+npx wrangler d1 migrations apply <db-staging> --remote --env staging
+npx wrangler deploy --env staging
+```
+
+- **Konsekuensi:** dua database D1 di akun Cloudflare (staging + produksi).
+- **Kuota Cloudflare dapat berubah** dan harus **diverifikasi pemilik** sebelum
+  eksekusi. Dokumen ini tidak menjanjikan angka kuota apa pun.
+- **`deploy:preview`:** setelah `env.staging` benar-benar ada, skrip
+  `package.json` dapat dikembalikan menjadi `"wrangler deploy --env staging"`.
+  Perubahan itu **butuh paket tersendiri, bukan sekarang**; pada keadaan sekarang
+  `deploy:preview` tetap `"wrangler deploy --dry-run"`.
+
+### (d) TINGKAT 3 — produksi
+
+Hanya dijalankan **setelah tingkat 1 dan tingkat 2 lulus**. Syarat mutlak:
+
+- **persetujuan eksplisit pemilik** untuk setiap eksekusi;
+- **backup D1 sebelum migrasi** (`wrangler d1 export` atau setara), beserta cara
+  memulihkannya;
+- **kriteria rollback** (lihat bagian g): bila `foreign_key_check` tidak kosong
+  atau login admin gagal, hentikan dan pulihkan dari backup, jangan lanjut.
+
+### (e) Autentikasi
+
+`wrangler login` dijalankan **oleh pemilik di mesinnya sendiri**. Agent **tidak
+menerima, menampilkan, atau menyimpan token/secret** dalam bentuk apa pun. Bila
+sebuah perintah meminta login atau menyinggung kredensial: **BERHENTI** dan
+laporkan ke pemilik; jangan mengulang perintah itu.
+
+### (f) Gerbang
+
+Setiap tingkat memerlukan **persetujuan eksplisit** sebelum dieksekusi. Tidak ada
+tingkat yang boleh dijalankan sebagai lanjutan otomatis dari tingkat sebelumnya.
+Lulusnya tingkat 1 **bukan** izin untuk menjalankan tingkat 2.
+
+---
+
 ## Blocker tersisa sebelum deploy bisa dieksekusi
 
 1. `database_id` tiruan di `wrangler.jsonc` (TEMUAN 1) — butuh perubahan berkas
