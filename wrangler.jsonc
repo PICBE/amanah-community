@@ -30,5 +30,26 @@
   // berlakunya. Pemeliharaan kecil, tidak menyentuh data pengguna lain.
   "triggers": {
     "crons": ["17 3 * * *"]
+  },
+  // Environment preview: worker TERPISAH dengan nama sendiri dan
+  // ENVIRONMENT="preview", supaya percobaan tidak pernah menimpa worker
+  // produksi. Sengaja TANPA binding D1/R2: resource preview belum ada, dan
+  // meminjam resource produksi akan membuat uji coba menulis ke data nyata.
+  // Tidak perlu netralisasi: wrangler TIDAK mewariskan `d1_databases` maupun
+  // `r2_buckets` ke environment (terbukti dari keluaran
+  // `wrangler deploy --dry-run --env preview`, yang tidak memuat `env.DB`).
+  // Konsekuensinya worker preview memang tidak punya database sampai pemilik
+  // proyek membuat resource preview dan menambahkan bindingnya di sini.
+  "env": {
+    "preview": {
+      "name": "amanah-community-preview",
+      "vars": {
+        "ENVIRONMENT": "preview",
+        "SESSION_TTL_DAYS": 30,
+        "LOGIN_MAX_ATTEMPTS": 5,
+        "LOGIN_WINDOW_MINUTES": 15,
+        "LOGIN_ATTEMPT_RETENTION_HOURS": 24
+      }
+    }
   }
 }

@@ -585,6 +585,9 @@
     'finance.done.void': 'Transaksi dibatalkan.',
 
     'units.openInventory': 'Inventaris',
+    // Kunci untuk tombol kartu unit panel Pendidikan. Dibuktikan belum ada
+    // sebelum ditambahkan (grep `units.openEducation` pada id.js: nol hasil).
+    'units.openEducation': 'Pendidikan',
 
     'inventory.title': 'Inventaris',
     'inventory.titleNamed': 'Inventaris — {{unit}}',
@@ -660,6 +663,48 @@
     'inventory.qtyLabel': 'Jumlah fisik',
     'inventory.reasonLabel': 'Alasan selisih',
     'inventory.qtyInvalid': 'Jumlah fisik harus bilangan bulat 0 atau lebih.',
-    'inventory.recordCount': 'Simpan Hitung'
+    'inventory.recordCount': 'Simpan Hitung',
+
+    /* ---------- Pendidikan ---------- */
+    'education.title': 'Pendidikan',
+    'education.titleNamed': 'Pendidikan {{unit}}',
+    'education.loading': 'Memuat pendidikan...',
+    'education.sectionStudents': 'Santri',
+    'education.sectionClasses': 'Kelas',
+    'education.noName': '-',
+    'education.noRegistrationNo': '—',
+    'education.noCode': '-',
+    'education.active': 'Aktif',
+    'education.inactive': 'Tidak Aktif',
+    'education.studentsLoadFailed': 'Gagal memuat data santri: {{error}}',
+    'education.classesLoadFailed': 'Gagal memuat data kelas: {{error}}',
+    'education.studentsEmpty': 'Belum ada santri',
+    'education.classesEmpty': 'Belum ada kelas',
+    'education.loadFailed': 'Gagal memuat data pendidikan',
+    'education.notConnected': 'Belum terhubung ke server',
+    'education.noPermission': 'Tidak ada izin',
+
+    /* ---------- Kategori & Teks Bantuan ---------- */
+    'education.categoryLabel': 'Pendidikan',
+    'education.categoryHint': 'Seperti TPA, TPQ, Madrasah, Pesantren, dan lainnya',
+    'education.helpText': 'Seperti TPA, TPQ, Madrasah, Pesantren, dan lainnya',
+
+    /* ---------- Gender & Status ---------- */
+    'education.gender.L': 'Laki-laki',
+    'education.gender.P': 'Perempuan',
+    'education.studentStatus.ACTIVE': 'Aktif',
+    'education.studentStatus.GRADUATED': 'Lulus',
+    'education.studentStatus.TRANSFERRED': 'Pindah',
+    'education.studentStatus.INACTIVE': 'Tidak Aktif',
+
+    /* ---------- Truncation ---------- */
+    'education.truncated': 'Menampilkan {{count}} dari {{limit}}',
+    'education.shown': 'Menampilkan {{count}}',
+
+    /* ---------- Tombol panel ---------- */
+    'education.refresh': 'Muat ulang',
+    // Konvensi aria yang sudah dipakai repo: sufiks `Aria`
+    // (lihat `members.roleChangeAria`, `notif.bellAria`).
+    'education.refreshAria': 'Muat ulang data pendidikan'
   });
 })();

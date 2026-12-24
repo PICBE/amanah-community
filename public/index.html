@@ -353,6 +353,28 @@
           <div id="inventory-stocktake-detail" class="inventory-detail hidden"></div>
         </div>
 
+        <!-- Panel Pendidikan: BACA-SAJA. Kerangka saja — seksi Santri/Kelas
+             sengaja TIDAK ditulis di sini. education-ui.js membangun seksi
+             yang izinnya dimiliki pada setiap open(), sehingga seksi tanpa
+             izin tidak pernah ada di DOM. -->
+        <div id="education-panel" class="settings-box members-panel hidden">
+          <div class="panel-head">
+            <h3 id="education-title">Pendidikan</h3>
+            <!-- Tombol muat ulang tinggal di KERANGKA panel, bukan di dalam
+                 #education-sections: seksi dibangun ulang setiap render, jadi
+                 tombol di dalamnya akan ikut hilang dan pendengarnya terlepas.
+                 Label & aria dari kunci locale, bukan teks mentah. -->
+            <button id="btn-education-refresh" class="btn btn-secondary btn-sm" type="button" data-i18n="education.refresh" data-i18n-aria="education.refreshAria" aria-label="Muat ulang data pendidikan">Muat ulang</button>
+            <button id="btn-education-close" class="btn btn-ghost btn-sm" type="button" data-i18n="common.close">Tutup</button>
+          </div>
+          <p id="education-status" class="panel-status hidden"></p>
+          <p class="text-muted small">
+            <strong data-i18n="education.categoryLabel">Pendidikan</strong> &mdash;
+            <span data-i18n="education.categoryHint">Seperti TPA, TPQ, Madrasah, Pesantren, dan lainnya</span>
+          </p>
+          <div id="education-sections"></div>
+        </div>
+
         <div class="invite-accept-box" id="invite-accept-box">
           <h3 data-i18n="invite.title">Punya Kode Undangan?</h3>
           <p class="text-muted small" data-i18n="invite.hint">Tempel kode yang Anda terima dari pengurus lembaga untuk bergabung.</p>
@@ -905,6 +927,7 @@
        app.js memanggil `AmanahInventory.open()`/`wire()`, jadi modulnya harus
        sudah ada saat skrip itu berjalan. -->
   <script src="src/inventory-ui.js" defer></script>
+  <script src="src/education-ui.js" defer></script>
   <script src="src/app.js" defer></script>
 </body>
 </html>

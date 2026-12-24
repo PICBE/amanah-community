@@ -15,7 +15,8 @@
     "migrate:local": "node scripts/migrate.mjs",
     "bootstrap:owner": "node scripts/bootstrap-owner.mjs",
     "deploy": "wrangler deploy",
-    "deploy:preview": "wrangler deploy --dry-run",
+    "deploy:preview": "wrangler deploy --dry-run --env preview --outdir=.wrangler/preview",
+    "deploy:preview:live": "wrangler deploy --env preview",
     "test:e2e:konteks": "node tests/e2e/pemilih-konteks.mjs"
   },
   "devDependencies": {

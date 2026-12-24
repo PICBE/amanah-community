@@ -397,6 +397,27 @@ async function init() {
     });
     window.AmanahInventory.wire();
   }
+  // Modul panel memanggil `window.closeUnitPanels(...)` secara langsung tanpa
+  // guard, jadi keberadaannya WAJIB dipastikan sebelum panel mana pun dibuka.
+  // Tanpa pemeriksaan ini, kegagalannya muncul nanti sebagai galat yang
+  // membingungkan di tengah klik pengguna.
+  if (typeof window.closeUnitPanels !== 'function') {
+    throw new Error('closeUnitPanels tidak tersedia: panel tingkat unit tidak dapat dibuka');
+  }
+  // Panel pendidikan juga hidup di modulnya sendiri, dengan pola yang sama
+  // persis seperti inventaris: helper disuntikkan sekali, `wire()` sekali.
+  if (window.AmanahEducation) {
+    window.AmanahEducation.init({
+      apiRequest,
+      t,
+      can,
+      escapeHtml,
+      escapeAttr,
+      setPanelStatus,
+      getUnits: () => state.units
+    });
+    window.AmanahEducation.wire();
+  }
   // Bar organisasi/unit hanya bisa dipakai kalau event-nya terpasang sekali
   // di awal; tanpa ini memilih unit di layar tidak mengubah apa pun.
   wireContextBar();
@@ -787,7 +808,7 @@ function renderView() {
           </div>
           <p class="unit-meta">${escapeHtml(u.organization_name || '')}${u.unit_code ? ' &bull; ' + escapeHtml(u.unit_code) : ''}</p>
           <span class="unit-role-tag">${escapeHtml(roleLabel(u.role_code) || u.role_name || '')}</span>
-          ${can(u.unit_id, 'member:view') || can(u.unit_id, 'finance:view') || can(u.unit_id, 'inventory:view') ? `
+          ${can(u.unit_id, 'member:view') || can(u.unit_id, 'finance:view') || can(u.unit_id, 'inventory:view') || can(u.unit_id, 'student:view_all') || can(u.unit_id, 'class:view') ? `
             <div class="unit-card-actions">
               ${can(u.unit_id, 'member:view') ? `
                 <button type="button" class="btn btn-secondary btn-sm unit-members-btn" data-unit="${escapeAttr(u.unit_id)}">${escapeHtml(t('units.manageMembers'))}</button>
@@ -797,6 +818,9 @@ function renderView() {
               ` : ''}
               ${can(u.unit_id, 'inventory:view') ? `
                 <button type="button" class="btn btn-secondary btn-sm unit-inventory-btn" data-unit="${escapeAttr(u.unit_id)}">${escapeHtml(t('units.openInventory'))}</button>
+              ` : ''}
+              ${can(u.unit_id, 'student:view_all') || can(u.unit_id, 'class:view') ? `
+                <button type="button" class="btn btn-secondary btn-sm unit-education-btn" data-unit="${escapeAttr(u.unit_id)}">${escapeHtml(t('units.openEducation'))}</button>
               ` : ''}
             </div>
           ` : ''}
@@ -811,6 +835,13 @@ function renderView() {
       });
       unitsList.querySelectorAll('.unit-inventory-btn').forEach(btn => {
         btn.addEventListener('click', () => AmanahInventory.open(btn.dataset.unit));
+      });
+      // Panel pendidikan memakai pola yang sama persis dengan inventaris:
+      // pendengar dipasang sekali saat kartu dirender, dan unit yang dibuka
+      // adalah unit DARI KARTU ITU (btn.dataset.unit), bukan unit yang sedang
+      // terpilih di bar konteks. state.currentContext tidak dibaca/diubah.
+      unitsList.querySelectorAll('.unit-education-btn').forEach(btn => {
+        btn.addEventListener('click', () => AmanahEducation.open(btn.dataset.unit));
       });
     }
   } else {
@@ -3144,9 +3175,54 @@ function setPanelStatus(el, message, kind = 'info') {
   el.textContent = message;
 }
 
+/**
+ * Tutup semua panel tingkat unit.
+ *
+ * Setiap panel punya fungsi tutupnya sendiri dan rutin ini WAJIB memakai
+ * fungsi itu, bukan `classList.add('hidden')` langsung. Alasannya: panel
+ * keuangan dan inventaris memuat formulir; penutupan resmi membersihkan state
+ * modul beserta isian formulirnya dengan cara yang sudah ditentukan modul itu
+ * sendiri, sehingga tidak ada jalur tutup kedua yang berperilaku berbeda.
+ *
+ * Panel yang sedang tertutup tetap dipanggil: fungsi tutup resmi aman
+ * dijalankan berulang (hanya menambah kelas yang sudah ada dan mengosongkan
+ * state).
+ *
+ * Diletakkan di app.js, bukan di modul panel, karena keempat pembuka panel
+ * sudah hidup di sini atau dipanggil dari sini — jadi tidak perlu mekanisme
+ * baru (registry/event bus) untuk saling mengenal.
+ */
+function closeUnitPanels(exceptPanelId) {
+  // `exceptPanelId` adalah id panel yang SEDANG dibuka oleh pemanggil. Tanpa
+  // pengecualian ini, mengklik ulang tombol unit yang sama akan menutup panel
+  // itu sendiri lewat fungsi tutup resminya — dan fungsi itu mengosongkan
+  // formulir, jadi isian setengah jadi pengguna hilang karena rutin ini.
+  //
+  // Pemanggilnya sengaja memakai panggilan LANGSUNG tanpa guard
+  // (`window.closeUnitPanels('...')`, bukan `if (typeof ... === 'function')`).
+  // Guard semacam itu adalah kegagalan senyap: bila rutin ini hilang, panel
+  // lain tidak tertutup dan tidak ada yang tahu. Panggilan langsung membuat
+  // kegagalan itu terlihat sebagai galat. Sebagai gantinya, keberadaan rutin
+  // ini diperiksa sekali saat init di bawah, dengan pesan yang jelas.
+  if (exceptPanelId !== 'members-panel' && typeof closeMembersPanel === 'function') {
+    closeMembersPanel();
+  }
+  if (exceptPanelId !== 'finance-panel' && typeof closeFinancePanel === 'function') {
+    closeFinancePanel();
+  }
+  if (exceptPanelId !== 'inventory-panel' && window.AmanahInventory) {
+    window.AmanahInventory.close();
+  }
+  if (exceptPanelId !== 'education-panel' && window.AmanahEducation) {
+    window.AmanahEducation.close();
+  }
+}
+window.closeUnitPanels = closeUnitPanels;
+
 async function openMembersPanel(unitId) {
   const unit = state.units.find(u => u.unit_id === unitId);
   if (!unit) return;
+  closeUnitPanels('members-panel');
   state.membersUnitId = unitId;
   membersPanel.classList.remove('hidden');
   membersTitle.textContent = t('members.titleNamed', { unit: unit.unit_name });
@@ -3393,6 +3469,7 @@ function financeToday() {
 async function openFinancePanel(unitId) {
   const unit = state.units.find(u => u.unit_id === unitId);
   if (!unit || !financePanel) return;
+  closeUnitPanels('finance-panel');
   state.financeUnitId = unitId;
   financePanel.classList.remove('hidden');
   if (financeTitle) financeTitle.textContent = t('finance.titleNamed', { unit: unit.unit_name });

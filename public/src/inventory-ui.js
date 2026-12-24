@@ -721,6 +721,7 @@
   async function open(unitId, unitInfo) {
     const panel = el('inventory-panel');
     if (!panel) return;
+    window.closeUnitPanels('inventory-panel');
     resetState();
     state.unitId = unitId;
 
