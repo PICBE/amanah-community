@@ -304,8 +304,12 @@
   async function loadStudents() {
     if (!state.studentsAllowed) return;
     const ctx = { unitId: state.unitId, organizationId: state.organizationId };
+    // `apiRequest` di app.js sudah mengembalikan `json.data` (app.js:272), jadi
+    // yang tiba di sini adalah isi `data` itu sendiri — bukan seluruh amplop.
+    // Sebelumnya baris ini membaca `data.data`, satu lapis terlalu dalam, dan
+    // hasilnya selalu `{}` sehingga daftar selalu tampak kosong.
     const data = await deps.apiRequest(endpoints.listStudents(ctx), 'GET');
-    const isi = (data && data.data) || {};
+    const isi = data || {};
     state.students = isi.students || [];
     state.studentsLimit = Number(isi.limit) || DEFAULT_LIMIT;
     state.studentsError = '';
@@ -314,8 +318,10 @@
   async function loadClasses() {
     if (!state.classesAllowed) return;
     const ctx = { unitId: state.unitId, organizationId: state.organizationId };
+    // Sama seperti loadStudents(): `apiRequest` sudah membuka satu lapis
+    // (`json.data`), jadi `.data` kedua di sini selalu `undefined`.
     const data = await deps.apiRequest(endpoints.listClasses(ctx), 'GET');
-    const isi = (data && data.data) || {};
+    const isi = data || {};
     state.classes = isi.classes || [];
     state.classesLimit = Number(isi.limit) || DEFAULT_LIMIT;
     state.classesError = '';

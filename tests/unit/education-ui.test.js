@@ -768,6 +768,167 @@ describe('tiruan DOM melempar (G1)', () => {
   });
 });
 
+/* (F3) — regresi parsing + render, putaran 46.
+ *
+ * Dua cacat yang dikunci di sini:
+ *
+ *   1. PARSING. `apiRequest` di app.js:272 mengembalikan `json.data`, jadi
+ *      nilai yang tiba di loadStudents()/loadClasses() SUDAH berupa isi
+ *      `data` (`{ students, limit, offset }`), bukan amplop
+ *      `{ success, data }`. Versi lama membaca `data.data` sekali lagi,
+ *      sehingga isinya selalu `{}` dan kedua daftar selalu kosong walau
+ *      server menjawab 200 dengan data lengkap.
+ *   2. RENDER. Pesan galat dan empty state tidak boleh tampil bersamaan;
+ *      bila ada galat, pesan galat yang menang.
+ *
+ * Fixture sengaja memakai BENTUK YANG SUDAH DIBUKA (tanpa amplop `success`).
+ * Kalau suatu saat apiRequest berubah mengembalikan amplop lagi, uji ini
+ * harus ikut diubah — dan itu memang tujuannya: bentuk kontraknya dikunci.
+ */
+describe('parsing respons dan render daftar (F3)', () => {
+  const DUA_SANTRI = {
+    students: [
+      {
+        id: 'stu_uji_01',
+        registration_no: 'REG-UJI-001',
+        full_name: 'Ahmad Fauzi',
+        nickname: 'Ahmad',
+        gender: 'L',
+        status: 'ACTIVE'
+      },
+      {
+        id: 'stu_uji_02',
+        registration_no: 'REG-UJI-002',
+        full_name: 'Siti Aminah',
+        nickname: 'Siti',
+        gender: 'P',
+        status: 'ACTIVE'
+      }
+    ],
+    limit: 50,
+    offset: 0
+  };
+
+  const DUA_KELAS = {
+    classes: [
+      { id: 'cls_uji_01', code: 'KLS-001', name: 'Kelas A', grade_level: '1', is_active: 1 },
+      { id: 'cls_uji_02', code: 'KLS-002', name: 'Kelas B', grade_level: '2', is_active: 1 }
+    ],
+    limit: 50,
+    offset: 0
+  };
+
+  it('F3a. students: isi terbaca dan nama santri tampil, bukan empty state', async () => {
+    const { sandbox, modul, internals } = muatEdu({
+      can: () => true,
+      apiRequest: async (jalur) =>
+        String(jalur).includes('/students') ? DUA_SANTRI : DUA_KELAS
+    });
+
+    await modul.open('unt_my0x6cij3t296r3z26', { unit_name: 'Pendidikan TPQ' });
+
+    // Inti cacatnya: satu lapis terlalu dalam membuat panjangnya 0.
+    assert.equal(
+      internals.state.students.length,
+      2,
+      'dua santri dari respons harus masuk ke state'
+    );
+    assert.equal(
+      internals.state.students[0].full_name,
+      'Ahmad Fauzi',
+      'nama santri pertama harus terbaca apa adanya'
+    );
+    assert.equal(
+      internals.state.studentsLimit,
+      50,
+      'limit harus benar-benar dibaca dari respons server, bukan hanya dari DEFAULT_LIMIT'
+    );
+
+    const kotak = sandbox.document.getElementById('education-students');
+    assert.match(String(kotak.innerHTML), /Ahmad Fauzi/, 'nama santri harus dirender');
+    assert.match(String(kotak.innerHTML), /Siti Aminah/, 'santri kedua harus dirender');
+    assert.doesNotMatch(
+      String(kotak.innerHTML),
+      /education\.studentsEmpty/,
+      'empty state tidak boleh muncul saat daftar berisi'
+    );
+  });
+
+  it('F3c. classes: isi terbaca dan nama kelas tampil, bukan empty state', async () => {
+    const { sandbox, modul, internals } = muatEdu({
+      can: (_u, izin) => izin === 'class:view',
+      apiRequest: async (jalur) =>
+        String(jalur).includes('/classes') ? DUA_KELAS : DUA_SANTRI
+    });
+
+    await modul.open('unt_my0x6cij3t296r3z26', { unit_name: 'Pendidikan TPQ' });
+
+    assert.equal(
+      internals.state.classes.length,
+      2,
+      'dua kelas dari respons harus masuk ke state'
+    );
+    assert.equal(internals.state.classes[0].name, 'Kelas A');
+    assert.equal(
+      internals.state.classesLimit,
+      50,
+      'limit kelas harus dibaca dari respons server'
+    );
+
+    const kotak = sandbox.document.getElementById('education-classes');
+    assert.match(String(kotak.innerHTML), /Kelas A/, 'nama kelas harus dirender');
+    assert.match(String(kotak.innerHTML), /Kelas B/, 'kelas kedua harus dirender');
+    assert.doesNotMatch(
+      String(kotak.innerHTML),
+      /education\.classesEmpty/,
+      'empty state tidak boleh muncul saat daftar berisi'
+    );
+  });
+
+  it('F3b. students: galat tampil sebagai pesan galat, BUKAN empty state', async () => {
+    const { sandbox, modul } = muatEdu({
+      can: () => true,
+      apiRequest: async () => {
+        throw new Error('jaringan putus');
+      }
+    });
+
+    await modul.open('unt_my0x6cij3t296r3z26', { unit_name: 'Pendidikan TPQ' });
+
+    const kotak = sandbox.document.getElementById('education-students');
+    const html = String(kotak.innerHTML);
+
+    // `t` tiruan memantulkan kunci, jadi kunci pesan galat muncul apa adanya.
+    assert.match(html, /education\.studentsLoadFailed/, 'pesan galat harus menang');
+    assert.doesNotMatch(
+      html,
+      /education\.studentsEmpty/,
+      'empty state tidak boleh menimpa pesan galat'
+    );
+  });
+
+  it('F3b. classes: galat tampil sebagai pesan galat, BUKAN empty state', async () => {
+    const { sandbox, modul } = muatEdu({
+      can: (_u, izin) => izin === 'class:view',
+      apiRequest: async () => {
+        throw new Error('jaringan putus');
+      }
+    });
+
+    await modul.open('unt_my0x6cij3t296r3z26', { unit_name: 'Pendidikan TPQ' });
+
+    const kotak = sandbox.document.getElementById('education-classes');
+    const html = String(kotak.innerHTML);
+
+    assert.match(html, /education\.classesLoadFailed/, 'pesan galat harus menang');
+    assert.doesNotMatch(
+      html,
+      /education\.classesEmpty/,
+      'empty state tidak boleh menimpa pesan galat'
+    );
+  });
+});
+
 /* (G2) */
 describe('kunci tt() di sumber', () => {
   it('education-ui.js memakai kunci tt() dan tidak memakai teks mentah "Siswa"', () => {
