@@ -705,6 +705,24 @@
     'education.refresh': 'Muat ulang',
     // Konvensi aria yang sudah dipakai repo: sufiks `Aria`
     // (lihat `members.roleChangeAria`, `notif.bellAria`).
-    'education.refreshAria': 'Muat ulang data pendidikan'
+    'education.refreshAria': 'Muat ulang data pendidikan',
+    'education.addStudent': 'Tambah Santri',
+    'education.addStudentAria': 'Tambah santri baru',
+    'education.fullName': 'Nama Lengkap',
+    'education.nickname': 'Nama Panggilan',
+    'education.fullNamePlaceholder': 'Masukkan nama lengkap',
+    'education.nicknamePlaceholder': 'Nama panggilan (opsional)',
+    'education.genderLabel': 'Jenis Kelamin',
+    'education.genderL': 'Laki-laki',
+    'education.genderP': 'Perempuan',
+    'education.nomorInduk': 'Nomor Induk',
+    'education.nomorIndukPlaceholder': 'Contoh: TPQ-02-0007',
+    'education.nomorIndukHelp': 'Kosongkan saja, sistem membuatkan nomor otomatis',
+    'education.submit': 'Simpan',
+    'education.cancel': 'Batal',
+    'education.requiredFullName': 'Nama lengkap wajib diisi',
+    'education.successAdded': 'Santri berhasil ditambahkan',
+    'education.alreadyRegistered': 'Santri sudah terdaftar',
+    'education.randomUnavailable': 'Tidak dapat membuat ID'
   });
 })();

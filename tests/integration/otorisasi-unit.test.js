@@ -8,9 +8,12 @@ import worker from '../../workers/index.js';
  *
  * Model perizinan yang diuji adalah yang benar-benar ada di seed
  * `migrations/0001_sprint1_foundation.sql`:
- *   - izin unit: `unit:view` (semua peran unit) dan `unit:edit` (hanya OWNER)
- *   - peran unit: OWNER, KETUA, PENGURUS, BENDAHARA, SEKRETARIS, AUDITOR,
- *     GURU_USTAZ, WALI, ANGGOTA
+ *   - izin unit: `unit:view` (hanya OWNER, BENDAHARA, KETUA, ANGGOTA) dan
+ *     `unit:edit` (hanya OWNER)
+ *   - peran unit yang DIDEFINISIKAN: OWNER, KETUA, PENGURUS, BENDAHARA,
+ *     SEKRETARIS, AUDITOR, GURU_USTAZ, WALI, ANGGOTA — tetapi PENGURUS,
+ *     SEKRETARIS, AUDITOR, GURU_USTAZ, dan WALI tidak memegang `unit:view`
+ *     (satu-satunya grant `p_unit_view` ada di 0001:178, 191, 199, 208)
  *   - tidak ada `unit:update`, `unit:manage`, `org:manage`, dan tidak ada peran
  *     `ADMIN`
  */
@@ -410,9 +413,10 @@ describe('Security: otorisasi unit dan kode permission', () => {
     });
     assert.equal(profil.status, 403, 'nama peran tidak boleh menggantikan izin');
 
-    // Tanpa unit:view, detail unit pun tidak terbuka.
+    // Tanpa unit:view, detail unit pun tidak terbuka. F21b: baris keanggotaan
+    // ACTIVE menunjuk peran tanpa izin → 403; 404 hanya untuk bukan anggota.
     const detail = await apiCall(`/api/units/${unitId}`, { token: biasa.token });
-    assert.equal(detail.status, 404);
+    assert.equal(detail.status, 403);
 
     // Membuat unit juga tetap ditolak.
     const orgId = db

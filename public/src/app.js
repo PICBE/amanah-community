@@ -414,7 +414,11 @@ async function init() {
       escapeHtml,
       escapeAttr,
       setPanelStatus,
-      getUnits: () => state.units
+      getUnits: () => state.units,
+      // B6: sumber token yang sama dengan `apiRequest`. Modul pendidikan
+      // menolak menyuntikkan dirinya tanpa ini (init() melempar galat), jadi
+      // kelalaian di sini tidak bisa lewat diam-diam.
+      getToken: () => state.token
     });
     window.AmanahEducation.wire();
   }
@@ -937,6 +941,9 @@ function logout() {
   // Panel inventaris memuat data milik unit lewat sesi ini. Dibiarkan terbuka,
   // akun berikutnya di perangkat yang sama akan melihat daftar barangnya.
   if (window.AmanahInventory) window.AmanahInventory.close();
+  // Panel pendidikan sama persis: nama santri dan kelas milik sesi ini tidak
+  // boleh tersisa untuk akun berikutnya di perangkat yang sama (B6).
+  if (window.AmanahEducation) window.AmanahEducation.close();
   localStorage.removeItem('amanah_token');
   renderView();
 }
@@ -3157,8 +3164,18 @@ async function loadUnitAccess() {
     try {
       const data = await apiRequest(`/units/${encodeURIComponent(u.unit_id)}`);
       state.unitAccess[u.unit_id] = data?.userAccess?.permissions || [];
-    } catch {
+    } catch (err) {
+      // F22: `catch` tanpa jejak membuat tiga keadaan TAMPAK IDENTIK — izin
+      // ditolak (403), unit tidak ditemukan (404), dan jaringan putus semuanya
+      // berakhir sebagai "tombol tidak muncul", tanpa satu pun petunjuk sebab.
+      // Jejak ini SENGAJA hanya menulis ke konsol: ia tidak mengubah tampilan
+      // (itu pekerjaan terpisah). Izin tetap dikosongkan seperti sebelumnya,
+      // karena arah gagal yang aman adalah "tidak menampilkan tombol".
       state.unitAccess[u.unit_id] = [];
+      console.error(
+        `loadUnitAccess: izin unit ${u.unit_id} gagal dimuat:`,
+        err
+      );
     }
   }));
 }

@@ -32,7 +32,15 @@
   // bukan hak wali. Wali tetap memakai jalur per-anak yang terpisah.
   const PERMISSIONS = {
     students: 'student:view_all',
-    classes: 'class:view'
+    classes: 'class:view',
+    /* Gerbang tombol "Tambah Santri" — GERBANG SENDIRI.
+     *
+     * Sengaja BUKAN `student:view_all`: menulis santri adalah hak yang berbeda
+     * dari mengenumerasi daftar. Menumpangkan tombol pada izin panel membuat
+     * akun yang hanya boleh membaca tetap melihat tombol yang akan ditolak
+     * server, dan akun yang boleh menulis tidak melihat tombol apa pun bila
+     * izin bacanya tidak ada. */
+    manage: 'student:manage'
   };
 
   /**
@@ -55,7 +63,13 @@
     escapeHtml: (s) => (s == null ? '' : String(s)),
     escapeAttr: (s) => (s == null ? '' : String(s)),
     setPanelStatus: () => {},
-    getUnits: () => []
+    getUnits: () => [],
+    // Sumber token untuk penjaga sesi (B6). Disuntikkan `app.js` dari
+    // `state.token` — sumber yang sama dengan `apiRequest`. Modul ini TIDAK
+    // membaca `localStorage` sendiri: kalau sumber token berubah, cukup app.js
+    // yang diubah. `null` berarti belum disuntikkan, dan itu dibedakan dari
+    // "token kosong" (lihat `statusSesi()`).
+    getToken: null
   };
 
   /**
@@ -79,9 +93,21 @@
    *
    * Idempoten: panggilan kedua diabaikan supaya dependensi yang sudah terpasang
    * tidak tertimpa. Mengembalikan `true` bila dependensi kini terpasang.
+   *
+   * B6: `getToken` WAJIB. Tanpa sumber token, modul tidak bisa membedakan
+   * "sesi masih hidup" dari "sudah keluar", dan panel berisiko menampilkan
+   * data sesi sebelumnya. Kelalaian penyuntikan harus terlihat SEKARANG, di
+   * sini, sebagai galat — bukan nanti sebagai panel kosong yang tampak wajar
+   * (pola yang sama dengan F22: galat yang ditelan tanpa jejak).
    */
   function init(injected) {
-    if (initialized || !injected) return initialized;
+    if (initialized) return initialized;
+    if (!injected) return initialized;
+    if (typeof injected.getToken !== 'function') {
+      throw new Error(
+        'AmanahEducation.init(): getToken wajib berupa fungsi — suntikkan () => state.token dari app.js'
+      );
+    }
     deps = Object.assign({}, deps, injected);
     initialized = true;
     return initialized;
@@ -128,11 +154,29 @@
     students: [],
     studentsLimit: DEFAULT_LIMIT,
     studentsAllowed: false,
+    // Izin MENULIS santri, terpisah dari izin membaca daftar (U8a).
+    studentsManageAllowed: false,
     studentsError: '',
     classes: [],
     classesLimit: DEFAULT_LIMIT,
     classesAllowed: false,
-    classesError: ''
+    classesError: '',
+    /* Keadaan formulir tambah santri.
+     *
+     * Disimpan di state, bukan hanya di DOM, karena `buildSections()` membangun
+     * ulang seluruh markup setiap `reload()`. Kalau keadaan formulir hanya
+     * hidup di atribut elemen, satu `reload()` akan menghapusnya dan pengguna
+     * melihat formulir tertutup tanpa sebab.
+     *
+     * `formNotice` bertahan melewati `reload()` supaya pesan "santri
+     * ditambahkan" tetap terbaca setelah daftar dimuat ulang — dan dibersihkan
+     * saat panel dibuka untuk unit lain, agar pesan lama tidak menempel.
+     */
+    formOpen: false,
+    formSubmitting: false,
+    formError: '',
+    formFieldError: '',
+    formNotice: ''
   };
 
   function resetState() {
@@ -143,11 +187,17 @@
     state.students = [];
     state.studentsLimit = DEFAULT_LIMIT;
     state.studentsAllowed = false;
+    state.studentsManageAllowed = false;
     state.studentsError = '';
     state.classes = [];
     state.classesLimit = DEFAULT_LIMIT;
     state.classesAllowed = false;
     state.classesError = '';
+    state.formOpen = false;
+    state.formSubmitting = false;
+    state.formError = '';
+    state.formFieldError = '';
+    state.formNotice = '';
   }
 
   /* -------------------------------------------------------- permintaan */
@@ -169,8 +219,48 @@
 
   const endpoints = {
     listStudents: (ctx) => `/education/students${buildListQuery(ctx)}`,
-    listClasses: (ctx) => `/education/classes${buildListQuery(ctx)}`
+    listClasses: (ctx) => `/education/classes${buildListQuery(ctx)}`,
+    /* POST memakai query string YANG SAMA, bukan konteks di body.
+     *
+     * `educationGuard` di workers/index.js:2411 membaca `unit_id` dan
+     * `organization_id` HANYA dari `url.searchParams`, dan rute ini menolak
+     * kunci konteks di dalam body (400 `CONTEXT_IN_PAYLOAD`). Jadi unit yang
+     * ditulis adalah unit yang sedang dibuka — bukan unit di bar pemilih. */
+    createStudent: (ctx) => `/education/students${buildListQuery(ctx)}`
   };
+
+  /* ---------------------------------------------------------- id klien */
+
+  /**
+   * UUID v4 dari `crypto.getRandomValues()`.
+   *
+   * Keputusan terkunci: `crypto.randomUUID` DILARANG karena hanya tersedia di
+   * secure context — panel ini juga dibuka lewat http:// pada perangkat lain,
+   * dan di sana `randomUUID` tidak ada sama sekali. `Math.random` dan id
+   * berbasis waktu juga dilarang: keduanya dapat diprediksi, dan id santri
+   * dipakai sebagai kunci idempotensi di server.
+   *
+   * Bila `crypto.getRandomValues` tidak tersedia, fungsi ini MELEMPAR. Diam-diam
+   * memakai sumber lemah akan menghasilkan id yang bisa bentrok tanpa ada yang
+   * menyadarinya.
+   */
+  function uuidV4() {
+    const c = typeof global !== 'undefined' ? global.crypto : undefined;
+    if (!c || typeof c.getRandomValues !== 'function') {
+      throw new Error(tt('education.randomUnavailable'));
+    }
+    const byte = new Uint8Array(16);
+    c.getRandomValues(byte);
+
+    // Versi 4 dan varian RFC 4122: bit yang wajib dipatok.
+    byte[6] = (byte[6] & 0x0f) | 0x40;
+    byte[8] = (byte[8] & 0x3f) | 0x80;
+
+    const hex = [];
+    for (let i = 0; i < 16; i += 1) hex.push((byte[i] + 0x100).toString(16).slice(1));
+    const s = hex.join('');
+    return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`;
+  }
 
   /* --------------------------------------------------------------- DOM */
 
@@ -378,7 +468,365 @@
 
     if (state.studentsAllowed) {
       buatSeksi('education.sectionStudents', 'education-students', 'education-students-note', 'students');
+
+      // Tombol "Tambah Santri" hanya muncul bila can(unitId, 'student:manage') — GERBANG SENDIRI.
+      // Tidak ada `hidden` CSS, tidak `disabled`. Jika user tidak punya izin,
+      // tombol DAN wadah formulir tidak pernah dipasang di DOM.
+      //
+      // F3: `state.studentsManageAllowed` diisi di open() tetapi dulu TIDAK PERNAH
+      // dibaca di sini — tombol tampil bagi akun yang hanya boleh membaca, lalu
+      // ditolak server. Gerbangnya sekarang benar-benar dipakai.
+      if (state.studentsManageAllowed) {
+      const btnTambah = document.createElement('button');
+      btnTambah.id = 'btn-tambah-santri';
+      btnTambah.className = 'btn btn-primary btn-sm';
+      btnTambah.type = 'button';
+      btnTambah.textContent = tt('education.addStudent');
+      btnTambah.setAttribute('aria-label', tt('education.addStudentAria'));
+      btnTambah.dataset.section = 'students';
+      host.appendChild(btnTambah);
+
+      // Wadah form tetap hidup di DOM supaya state.formOpen bertahan
+      // melewati reload(). Dibangun sekali di sini, disembunyikan lewat
+      // ATRIBUT `hidden` (E2), bukan properti `hidden` (E1).
+      const formHost = document.createElement('div');
+      formHost.id = 'tambah-santri-form-host';
+      formHost.className = 'members-list';
+      if (!state.formOpen) formHost.setAttribute('hidden', '');
+      host.appendChild(formHost);
+
+      // Pesan persist melewati reload() hanya saat submit sukses.
+      // Diisi dari state, bukan dibuat ulang di jalur lain (W6).
+      const formNotice = document.createElement('p');
+      formNotice.className = 'text-muted small form-notice';
+      formNotice.id = 'education-form-notice';
+      formNotice.textContent = state.formNotice;
+      if (!state.formNotice) formNotice.setAttribute('hidden', '');
+      host.appendChild(formNotice);
+
+      // Galat tingkat formulir (W3): tampil DI DEKAT formulir, di dalam wadah
+      // yang sama, supaya pesan tidak terpisah dari isian yang harus diperbaiki.
+      const formError = document.createElement('p');
+      formError.className = 'form-error';
+      formError.id = 'education-form-error';
+      formError.setAttribute('role', 'alert');
+      formError.textContent = state.formError;
+      if (!state.formError) formError.setAttribute('hidden', '');
+      formHost.appendChild(formError);
+
+      // Validasi dan submit form.
+      const form = document.createElement('form');
+      form.id = 'tambah-santri-form';
+      form.className = 'form form-inline';
+      // B5 opsi 2: validasi native dimatikan dan digantikan validasi JavaScript
+      // di handler `submit`. Tanpa `novalidate`, peramban memblokir submit lebih
+      // dulu dengan balon pesannya sendiri — pesan aplikasi di dekat field
+      // (W4/Q89) tidak pernah muncul, dan kalimatnya tidak mengikuti bahasa
+      // antarmuka yang sedang dipakai. `required` pada field di bawah DIPERTAHANKAN
+      // karena masih dibaca pembaca layar sebagai penanda wajib.
+      form.setAttribute('novalidate', '');
+
+      // Nama lengkap (wajib)
+      const nameGrp = document.createElement('div');
+      nameGrp.className = 'form-group';
+      const nameLabel = document.createElement('label');
+      nameLabel.setAttribute('for', 'student-full-name');
+      nameLabel.textContent = tt('education.fullName');
+      nameGrp.appendChild(nameLabel);
+      const nameInput = document.createElement('input');
+      nameInput.id = 'student-full-name';
+      nameInput.type = 'text';
+      nameInput.className = 'input';
+      nameInput.placeholder = tt('education.fullNamePlaceholder');
+      nameInput.setAttribute('required', '');
+      nameGrp.appendChild(nameInput);
+      // Pesan dekat field (W4). Elemen dibuat di sini, di dalam pohon
+      // buildSections(), dan hanya DIISI oleh handler submit — tidak ada
+      // jalur render kedua (W6).
+      const nameFieldError = document.createElement('p');
+      nameFieldError.className = 'form-error';
+      nameFieldError.id = 'student-full-name-error';
+      nameFieldError.setAttribute('role', 'alert');
+      nameFieldError.textContent = state.formFieldError;
+      if (state.formFieldError) nameInput.setAttribute('aria-invalid', 'true');
+      else nameFieldError.setAttribute('hidden', '');
+      nameGrp.appendChild(nameFieldError);
+      form.appendChild(nameGrp);
+
+      // Nama panggilan (opsional)
+      const nickGrp = document.createElement('div');
+      nickGrp.className = 'form-group';
+      const nickLabel = document.createElement('label');
+      nickLabel.setAttribute('for', 'student-nickname');
+      nickLabel.textContent = tt('education.nickname');
+      nickGrp.appendChild(nickLabel);
+      const nickInput = document.createElement('input');
+      nickInput.id = 'student-nickname';
+      nickInput.type = 'text';
+      nickInput.className = 'input';
+      nickInput.placeholder = tt('education.nicknamePlaceholder');
+      nickGrp.appendChild(nickInput);
+      form.appendChild(nickGrp);
+
+      // Jenis kelamin (opsional, radio). Hanya dua input radio: "L" dan "P".
+      const genderGrp = document.createElement('div');
+      genderGrp.className = 'form-group';
+      // F20: label ini adalah JUDUL KELOMPOK, bukan label satu kontrol. Ia
+      // tidak membungkus radio mana pun, dan tidak ada elemen ber-id
+      // `student-gender` (radio-nya `student-gender-L` / `student-gender-P`),
+      // jadi `for` di sini menggantung. `for` DIHAPUS, bukan diarahkan ke salah
+      // satu radio: satu label hanya bisa menunjuk satu id, dan menunjuk
+      // `-L` akan membuat klik pada judul kelompok diam-diam memilih
+      // "Laki-laki" — perilaku yang tidak diminta. Label per-radio (L dan P)
+      // sudah memiliki `for` masing-masing ke id yang benar.
+      const genderLabel = document.createElement('label');
+      genderLabel.textContent = tt('education.genderLabel');
+      genderGrp.appendChild(genderLabel);
+
+      // Tata letak: `.form-group` adalah flex KOLOM, jadi setiap anak langsungnya
+      // menjadi satu baris penuh. Kalau radio dan labelnya diletakkan sebagai
+      // saudara langsung, keduanya jatuh di baris berbeda DAN terpisah jarak
+      // `gap`. Karena itu tiap pasangan dibungkus satu baris sendiri
+      // (`.form-radio-row`, pola `.switch-row` di app.css). Judul kelompok
+      // sengaja TIDAK dibungkus — ia judul, bukan opsi.
+      const genderL = document.createElement('input');
+      genderL.type = 'radio';
+      // Atribut, bukan properti: `name` MENGELOMPOKKAN kedua radio di DOM, dan
+      // setAttribute menghasilkan DOM yang sama karena atribut `name`
+      // direfleksikan sebagai properti. Ditulis begini supaya kode produksi
+      // tidak bergantung pada jalur yang tidak dimodelkan tiruan uji — kalau
+      // tiruan harus dilonggarkan untuk satu properti, ia berhenti menjaga apa pun.
+      genderL.setAttribute('name', 'student-gender');
+      genderL.value = 'L';
+      genderL.id = 'student-gender-L';
+      genderL.className = 'form-radio';
+      // Keterangan radio memakai `label`, bukan `span`: `span` tidak ada di daftar
+      // tag yang dimodelkan tiruan (h4/div/p/input/button/label/form) DAN
+      // `label for=…` adalah elemen yang benar untuk keterangan radio — klik pada
+      // teksnya memilih radio itu. Memperbaiki di sini, bukan melonggarkan tiruan.
+      const genderLLabel = document.createElement('label');
+      genderLLabel.setAttribute('for', 'student-gender-L');
+      genderLLabel.textContent = tt('education.genderL');
+      const genderLRow = document.createElement('div');
+      genderLRow.className = 'form-radio-row';
+      genderLRow.appendChild(genderL);
+      genderLRow.appendChild(genderLLabel);
+      genderGrp.appendChild(genderLRow);
+
+      const genderP = document.createElement('input');
+      genderP.type = 'radio';
+      genderP.setAttribute('name', 'student-gender');
+      genderP.value = 'P';
+      genderP.id = 'student-gender-P';
+      genderP.className = 'form-radio';
+      const genderPLabel = document.createElement('label');
+      genderPLabel.setAttribute('for', 'student-gender-P');
+      genderPLabel.textContent = tt('education.genderP');
+      const genderPRow = document.createElement('div');
+      genderPRow.className = 'form-radio-row';
+      genderPRow.appendChild(genderP);
+      genderPRow.appendChild(genderPLabel);
+      genderGrp.appendChild(genderPRow);
+      form.appendChild(genderGrp);
+
+      // Nomor Induk (opsional, TANPA atribut `required` — V2)
+      const nomorGrp = document.createElement('div');
+      nomorGrp.className = 'form-group';
+      const nomorLabel = document.createElement('label');
+      nomorLabel.setAttribute('for', 'student-nomor-induk');
+      nomorLabel.textContent = tt('education.nomorInduk');
+      nomorGrp.appendChild(nomorLabel);
+      const nomorInput = document.createElement('input');
+      nomorInput.id = 'student-nomor-induk';
+      nomorInput.type = 'text';
+      nomorInput.className = 'input';
+      nomorInput.placeholder = tt('education.nomorIndukPlaceholder');
+      nomorGrp.appendChild(nomorInput);
+      form.appendChild(nomorGrp);
+
+      // Tombol submit dan batal
+      const btnGrp = document.createElement('div');
+      btnGrp.className = 'form-group';
+      const btnSubmit = document.createElement('button');
+      btnSubmit.type = 'submit';
+      btnSubmit.className = 'btn btn-primary';
+      btnSubmit.textContent = tt('education.submit');
+      btnGrp.appendChild(btnSubmit);
+      form.appendChild(btnGrp);
+
+      const btnBatal = document.createElement('button');
+      btnBatal.type = 'button';
+      btnBatal.className = 'btn btn-secondary';
+      btnBatal.textContent = tt('common.cancel');
+      btnGrp.appendChild(btnBatal);
+      form.appendChild(btnGrp);
+
+      formHost.appendChild(form);
+
+      // Event: submit form
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        // P1: pesan validasi nama dibersihkan di AWAL setiap submit, apa pun
+        // hasilnya. Kalau hanya ditimpa ketika validasi gagal lagi, pesan
+        // "Nama wajib diisi" menempel setelah submit BERHASIL dan formulir
+        // sudah tertutup — pengguna melihat galat pada formulir yang tak ada.
+        state.formFieldError = '';
+        state.formError = '';
+        // V2: `state.formNotice = ''` ada di handler lama dan sempat hilang saat
+        // penulisan ulang. Dipulihkan supaya pesan sukses lama tidak menempel
+        // di samping galat baru.
+        state.formNotice = '';
+        nameFieldError.textContent = '';
+        nameFieldError.setAttribute('hidden', '');
+        nameInput.removeAttribute('aria-invalid');
+        formError.textContent = '';
+        formError.setAttribute('hidden', '');
+        // G2-6/F14: notice lama juga DIKOSONGKAN DI NODE, tidak hanya di state.
+        // Tanpa ini, notice basi ("santri ditambahkan") tetap terlihat di
+        // samping galat baru pada jalur yang TIDAK me-rebuild (gagal validasi).
+        // Ini F2 terbalik: di sana `return` yang hilang membuat pengecatan tak
+        // terlihat; di sini pencatannya yang hilang.
+        formNotice.textContent = '';
+        formNotice.setAttribute('hidden', '');
+
+        const fullName = nameInput.value;
+        if (!fullName.trim()) { // G2-8/Q241: trim HANYA predikat kosong, BUKAN transformasi — nilai terkirim tetap MENTAH
+          // Pesan di dekat field, TIDAK mengirim request (dasar B5).
+          state.formFieldError = tt('education.requiredFullName');
+          nameFieldError.textContent = state.formFieldError;
+          nameFieldError.removeAttribute('hidden');
+          nameInput.setAttribute('aria-invalid', 'true');
+          return;
+        }
+
+        state.formSubmitting = true;
+
+        // Nomor Induk opsional (VERBATIM — G2-7: trim milik SERVER, bukan klien)
+        const nomorKlien = nomorInput.value;
+        // F18: Nama panggilan juga VERBATIM — satu keluarga dengan G2-7
+        // (`nomorKlien` di atas). Nilai dibaca MENTAH di sini; `trim()` di
+        // bawah hanya dipakai sebagai PREDIKAT KEKOSONGAN (Q241), tidak
+        // pernah sebagai transformasi nilai. Trim sebenarnya milik SERVER.
+        const nicknameKlien = nickInput.value;
+        const genderVal = genderL.checked ? 'L' : genderP.checked ? 'P' : null;
+
+        try {
+          // S1: id dibuat DI DALAM try. uuidV4() melempar bila crypto tidak
+          // punya getRandomValues; di luar try galat itu lolos sebagai
+          // unhandled rejection dan formulir tidak bereaksi apa pun, padahal
+          // W5 menuntut education.randomUnavailable TAMPIL.
+          const studentData = {
+            id: uuidV4(),
+            full_name: fullName,
+            // F18/Q241: `trim()` HANYA predikat kekosongan — yang terkirim
+            // adalah `nicknameKlien` MENTAH, bukan hasil trim. Nickname berisi
+            // spasi saja menjadi null (dianggap kosong), tetapi " Ahmad "
+            // tetap terkirim dengan spasinya dan server yang memutuskan.
+            nickname: nicknameKlien.trim() ? nicknameKlien : null,
+            gender: genderVal,
+            registration_no: nomorKlien.length > 0 ? nomorKlien : null
+          };
+
+          const data = await deps.apiRequest(
+            endpoints.createStudent({ unitId: state.unitId, organizationId: state.organizationId }),
+            'POST',
+            { student: studentData }
+          );
+          // apiRequest sudah membuka satu lapis (`json.data`), jadi yang tiba
+          // di sini adalah data.student / data.created — bukan `data.data`.
+          // 200 dan 201 sama-sama sukses; pesan dibedakan oleh data.created,
+          // bukan oleh status.
+          //
+          // G2-1: penjaga bentuk respons. `created` HARUS boolean. Bentuk yang
+          // tidak dikenal (mis. respons terbungkus dua lapis `{ data: {...} }`)
+          // berarti `created` undefined — dan undefined TIDAK boleh diperlakukan
+          // sebagai `false`. Kalau lolos ke cabang idempoten, pengguna diberi tahu
+          // "sudah terdaftar" padahal santrinya baru saja dibuat: kegagalan yang
+          // berbohong, bukan yang berisik. Jadi: pesan galat, form TETAP TERBUKA,
+          // isian utuh, dan TIDAK memanggil reload().
+          if (!data || typeof data.created !== 'boolean') {
+            state.formError = tt('education.loadFailed', { error: '' });
+            formError.textContent = state.formError;
+            formError.removeAttribute('hidden');
+            return;
+          }
+          if (data.created === true) {
+            state.formNotice = tt('education.successAdded');
+            state.formOpen = false;
+          } else if (data.created === false) {
+            state.formNotice = tt('education.alreadyRegistered');
+            // Form tetap terbuka, isian utuh tetap ada. Cabang ini TIDAK
+            // memanggil reload(), jadi elemen notice yang sudah ada di pohon
+            // buildSections() harus diisi langsung — kalau tidak, W2 tidak
+            // pernah terlihat oleh pengguna.
+            //
+            // F2: `return` di bawah WAJIB. Tanpanya eksekusi jatuh ke baris
+            // sesudah blok try/finally — formHost disembunyikan dan reload()
+            // berjalan. Itu menyembunyikan form padahal pengiriman ulang
+            // idempoten bukan galat, dan membuat pengecatan langsung di sini
+            // tak pernah terlihat (rebuild mencat ulang notice dari state).
+            formNotice.textContent = state.formNotice;
+            formNotice.removeAttribute('hidden');
+            return;
+          } else {
+            state.formError = tt('education.loadFailed', { error: data?.error || '' });
+            formError.textContent = state.formError;
+            formError.removeAttribute('hidden');
+            return;
+          }
+        } catch (err) {
+          // 4xx DAN galat acak: pesan tampil, formulir TETAP TERBUKA, isian
+          // utuh. Untuk crypto tanpa getRandomValues, uuidV4() melempar dengan
+          // pesan education.randomUnavailable, jadi err.message sudah pesan itu.
+          state.formError = (err && err.message) || tt('education.loadFailed', { error: String(err) });
+          formError.textContent = state.formError;
+          formError.removeAttribute('hidden');
+          return;
+        } finally {
+          state.formSubmitting = false;
+        }
+
+        // Sukses: sembunyikan wadah lewat ATRIBUT `hidden` (E2), lalu SATU
+        // jalur render — reload() -> buildSections() -> renderStudents().
+        formHost.setAttribute('hidden', '');
+        await reload();
+      });
+
+      // Event: batal
+      btnBatal.addEventListener('click', () => {
+        state.formOpen = false;
+        state.formNotice = '';
+        state.formError = '';
+        // P35 (F14 di jalur batal): state saja TIDAK cukup. `formHost` hanya
+        // disembunyikan lewat atribut `hidden`, jadi node-nya tetap hidup dan
+        // dipakai lagi saat tombol Tambah membuka wadah yang sama. Kalau node
+        // tidak dicat ulang di sini, pesan sukses/galat lama ("Santri berhasil
+        // ditambahkan", "Failed to fetch") muncul kembali menemani formulir
+        // kosong yang baru dibuka — pesan basi pada keadaan yang tidak lagi
+        // benar. Polanya SAMA dengan G2-6 di jalur submit (di dalam pendengar
+        // `submit`): kosongkan TEKS, lalu pasang `hidden`.
+        // `nameFieldError` dan `aria-invalid` sengaja TIDAK disentuh di sini:
+        // keduanya sudah dibersihkan di awal setiap submit (P1, blok yang sama
+        // di dalam pendengar `submit`), dan sisanya dijaga asersi F16a/F16b di
+        // `tests/unit/education-ui.test.js` — jadi bukan temuan terbuka lagi.
+        formNotice.textContent = '';
+        formNotice.setAttribute('hidden', '');
+        formError.textContent = '';
+        formError.setAttribute('hidden', '');
+        formHost.setAttribute('hidden', '');
+      });
+
+      // Klik tombol tambah
+      btnTambah.addEventListener('click', () => {
+        state.formOpen = true;
+        formHost.removeAttribute('hidden');
+        nameInput.focus();
+      });
+      } // akhir gerbang studentsManageAllowed
+
     }
+
     if (state.classesAllowed) {
       buatSeksi('education.sectionClasses', 'education-classes', 'education-classes-note', 'classes');
     }
@@ -398,6 +846,9 @@
 
     // Modul yang belum tersambung tidak boleh menampilkan daftar kosong:
     // "belum ada santri" dan "modul tidak tersambung" tidak boleh terlihat sama.
+    // Urutannya SENGAJA sebelum penjaga token (B6): tanpa `init()` belum ada
+    // `deps.getToken` sama sekali, jadi membalik urutan ini akan melaporkan
+    // "tidak ada sesi" untuk modul yang sebenarnya cuma belum disuntik.
     if (!initialized) {
       buildSections();
       // Ditulis LANGSUNG ke elemennya, bukan lewat deps.setPanelStatus: saat
@@ -407,6 +858,32 @@
       const status = el('education-status');
       if (status) {
         status.textContent = 'Modul pendidikan belum tersambung: init() di app.js tidak dijalankan.';
+        status.classList.remove('hidden');
+      }
+      return;
+    }
+
+    // B6: tanpa token tidak ada yang boleh ditampilkan. Panel ini hidup di
+    // halaman yang sama dengan layar masuk, jadi setelah logout isinya masih
+    // ada di DOM; memuat ulang tanpa sesi hanya akan memanen 401 berulang dan
+    // menyisakan daftar santri milik akun sebelumnya.
+    const token = typeof deps.getToken === 'function' ? deps.getToken() : null;
+    if (!token) {
+      state.students = [];
+      state.classes = [];
+      state.studentsError = '';
+      state.classesError = '';
+      // Izin dibersihkan juga: tanpa sesi tidak ada yang boleh melihat tombol
+      // tambah santri, walau `can()` masih menyimpan jawaban sesi sebelumnya.
+      state.studentsAllowed = false;
+      state.classesAllowed = false;
+      state.studentsManageAllowed = false;
+      // Bagian dibangun ulang sebagai kerangka kosong — judulnya tetap, isinya
+      // tidak. Daftar santri lama tidak boleh tertinggal di wadah.
+      buildSections();
+      const status = el('education-status');
+      if (status) {
+        status.textContent = tt('education.notConnected');
         status.classList.remove('hidden');
       }
       return;
@@ -482,6 +959,7 @@
     state.organizationId = info.organization_id || info.organizationId || '';
 
     state.studentsAllowed = can(unitId, PERMISSIONS.students);
+    state.studentsManageAllowed = can(unitId, PERMISSIONS.manage);
     state.classesAllowed = can(unitId, PERMISSIONS.classes);
 
     panel.classList.remove('hidden');
@@ -495,6 +973,17 @@
     const panel = el('education-panel');
     if (panel) panel.classList.add('hidden');
     resetState();
+    // B6: `resetState()` mengosongkan data di memori, tetapi markup hasil
+    // `buildSections()` tetap tertinggal di wadah ini — nama santri dan kelas
+    // milik sesi sebelumnya masih terbaca di DOM sesudah logout. Wadahnya
+    // dikosongkan di sini juga, bukan hanya disembunyikan.
+    const host = el('education-sections');
+    if (host) host.innerHTML = '';
+    const status = el('education-status');
+    if (status) {
+      status.textContent = '';
+      status.classList.add('hidden');
+    }
   }
 
   /**

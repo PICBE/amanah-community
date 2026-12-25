@@ -1,12 +1,12 @@
 /**
- * Pendidikan — BACA SAJA: daftar santri dan daftar kelas.
+ * Pendidikan — baca daftar santri/kelas, dan SATU jalur tulis: `createStudent`.
  *
- * Berkas ini sengaja tidak memuat satu pun fungsi tulis. Modul pendidikan
- * (migrasi 0030/0038) punya banyak aturan riwayat — pindah kelas menutup baris
- * lama alih-alih menimpanya, penghapusan induk ditahan RESTRICT — dan aturan
- * itu belum punya jalur tulis yang disetujui. Menambahkan fungsi tulis di sini
- * sebelum aturannya dibahas akan membuat pintu belakang bagi skema yang sedang
- * dijaga tes regresi.
+ * Putaran 1A membuka tepat satu pintu tulis: pendaftaran santri baru. Jalur
+ * lain (pindah kelas, ubah data induk, wali) TETAP tertutup — modul pendidikan
+ * (migrasi 0030/0038) punya aturan riwayat yang belum punya jalur tulis
+ * disetujui: pindah kelas menutup baris lama alih-alih menimpanya, penghapusan
+ * induk ditahan RESTRICT. Menambah pintu kedua di sini sebelum aturannya
+ * dibahas akan membuat pintu belakang bagi skema yang dijaga tes regresi.
  *
  * Tiga hal yang dikunci di berkas ini:
  *
@@ -27,6 +27,8 @@
  * karena izin adalah urusan permintaan HTTP (siapa yang meminta), sedangkan
  * service adalah urusan data (apa yang diambil).
  */
+
+import { generateId } from '../../core/crypto.js';
 
 /** Batas atas baris per halaman. Bukan pagination penuh, hanya pengaman. */
 export const MAX_ROWS = 100;
@@ -83,6 +85,98 @@ function pastikanKonteks({ organizationId, unitId } = {}) {
     throw new EducationError('Konteks unit wajib ada: data pendidikan disaring per unit', 400);
   }
   return { organizationId: organizationId.trim(), unitId: unitId.trim() };
+}
+
+/**
+ * Pola UUID v4 yang sah: versi '4' pada posisi 13, varian '89ab' pada posisi 17.
+ *
+ * Id santri dibuat di KLIEN (keputusan Q24) supaya satu pendaftaran bisa
+ * diulang setelah jaringan putus tanpa menghasilkan dua santri. Karena itu id
+ * tidak boleh dipercaya begitu saja: id yang bukan UUID v4 ditolak 400, bukan
+ * disimpan — id berbasis waktu atau `Math.random` akan bertabrakan antar
+ * perangkat offline dan bentrokan itu baru ketahuan berbulan-bulan kemudian.
+ */
+const POLA_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Batas percobaan pengambilan nomor induk saat nomor sudah terpakai. */
+export const MAX_REGISTRATION_ATTEMPTS = 20;
+
+/** Panjang angka pada nomor induk: `<code>-0001`. */
+const LEBAR_NOMOR = 4;
+
+/**
+ * Kunci yang HANYA boleh datang dari konteks tepercaya (sesi + unit yang
+ * diverifikasi `educationGuard`), bukan dari payload klien.
+ *
+ * Sengaja tidak diabaikan diam-diam: percobaan menimpa konteks harus terlihat
+ * sebagai 400, bukan "dibersihkan lalu dilanjutkan" — kalau tidak, satu baris
+ * bisa masuk ke organisasi lain tanpa siapa pun tahu permintaannya salah.
+ */
+const KUNCI_KONTEKS_TERLARANG = ['organization_id', 'unit_id'];
+
+function kosong(value) {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+}
+
+/**
+ * Apakah galat berasal dari bentrokan PRIMARY KEY `students.id`?
+ *
+ * Pola sengaja menyebut tabel dan kolomnya, mengikuti cara repo ini mengenali
+ * galat UNIQUE (`supportReportService.js`). Pola lebar seperti `/UNIQUE/` akan
+ * ikut menelan bentrokan nomor induk DAN galat lain, lalu mengubahnya menjadi
+ * "sudah pernah dibuat" — itulah yang dilarang R2.
+ */
+function bentrokIdSantri(err) {
+  return /UNIQUE constraint failed: students\.id\b/i.test(String(err && err.message ? err.message : ''));
+}
+
+/** Bentrokan `UNIQUE(organization_id, registration_no)` — satu-satunya yang diulang. */
+function bentrokNomorInduk(err) {
+  return /UNIQUE constraint failed: students\.organization_id, students\.registration_no/i.test(
+    String(err && err.message ? err.message : '')
+  );
+}
+
+/**
+ * Nomor induk berikutnya untuk satu unit: `<code>-<NNNN>`.
+ *
+ * Dihitung di JS, bukan di SQL: `MAX(CAST(...))` atas potongan string bergantung
+ * pada dialek (D1/SQLite) dan tidak bisa memverifikasi prefiks. Jadi SEMUA
+ * baris yang cocok prefiks dibaca (kueri kecil: satu unit, satu prefiks), lalu
+ * yang dianggap nomor hanya baris yang benar-benar diawali `<code>-` DAN
+ * sisanya angka. `ORDER BY ... DESC` sengaja tidak dipakai: urutan abjad
+ * membuat `-9999` berada setelah `-10000`.
+ */
+async function nomorIndukBerikutnya(db, organizationId, codeUnit) {
+  const awal = `${codeUnit}-`;
+  const rows = await db
+    .prepare(
+      `SELECT registration_no
+       FROM students
+       WHERE organization_id = ? AND registration_no LIKE ?
+       ORDER BY registration_no ASC`
+    )
+    .bind(organizationId, `${awal}%`)
+    .all();
+
+  let maks = 0;
+  for (const row of rows.results || []) {
+    const nomor = row.registration_no;
+    if (typeof nomor !== 'string' || !nomor.startsWith(awal)) continue;
+    const sisa = nomor.slice(awal.length);
+    if (!/^\d+$/.test(sisa)) continue;
+    const nilai = Number(sisa);
+    if (Number.isFinite(nilai) && nilai > maks) maks = nilai;
+  }
+  return { berikutnya: maks + 1, awal };
+}
+
+/**
+ * Bentuk nomor induk dari angka: `ABCD-0001`. Angka di atas 9999 tetap utuh
+ * (`-10000`), tidak dipotong.
+ */
+function bentukNomorInduk(awal, angka) {
+  return `${awal}${String(angka).padStart(LEBAR_NOMOR, '0')}`;
 }
 
 export class EducationService {
@@ -232,4 +326,309 @@ export class EducationService {
 
     return { classes: rows.results || [], limit: batas.limit, offset: batas.offset };
   }
+
+  /* ------------------------------------------------------------- tulis */
+
+  /**
+   * Daftarkan satu santri baru.
+   *
+   * Tanda tangan sengaja memisahkan KONTEKS TEPERCAYA dari PAYLOAD KLIEN:
+   * `organizationId`, `unitId`, dan `actorUserId` berasal dari sesi dan unit
+   * yang sudah diverifikasi `educationGuard`; `student` berasal dari badan
+   * permintaan. Mencampur keduanya di satu tingkat objek membuat satu salah
+   * ketik (`unit_id` di payload) cukup untuk menulis ke unit lain.
+   *
+   * Tiga janji yang dijaga fungsi ini:
+   *
+   *   1. **Nomor induk milik server, kecuali klien punya NIS resmi.** Nomor
+   *      kiriman klien disimpan APA ADANYA setelah trim (R2/R3): NIS madrasah
+   *      seperti `1234/2024` atau `MI-ALH-042` tidak berawalan kode unit kita
+   *      dan tidak boleh ditolak. Hanya bila field kosong, server membangkitkan
+   *      `<code>-<NNNN>`.
+   *   2. **Santri dan jejak auditnya masuk bersama atau tidak sama sekali.**
+   *      Keduanya dijalankan dalam satu `db.batch`, dan pernyataan audit
+   *      DIBANGUN ULANG setiap percobaan karena `diff_json` memuat nomor induk
+   *      yang bisa berubah antar percobaan.
+   *   3. **Id santri dibuat klien, jadi pengulangan harus aman.** Id yang sama
+   *      dengan organisasi yang sama menjawab "sudah ada" tanpa menimpa dan
+   *      tanpa jejak audit baru; organisasi lain ditolak 409 tanpa satu pun
+   *      kolom baris itu ikut keluar.
+   *
+   * @returns {Promise<{created: boolean, student: object}>}
+   */
+  async createStudent({ organizationId, unitId, actorUserId, student } = {}) {
+    const konteks = pastikanKonteks({ organizationId, unitId });
+
+    if (typeof actorUserId !== 'string' || actorUserId.trim() === '') {
+      throw new EducationError(
+        'Sesi pengguna wajib ada untuk mencatat pendaftaran santri',
+        400,
+        'ACTOR_REQUIRED'
+      );
+    }
+
+    if (student === null || typeof student !== 'object' || Array.isArray(student)) {
+      throw new EducationError('Data santri wajib dikirim sebagai objek', 400, 'STUDENT_PAYLOAD_INVALID');
+    }
+
+    // S2a: percobaan menimpa konteks harus TERLIHAT, bukan dibersihkan diam-diam.
+    for (const kunci of KUNCI_KONTEKS_TERLARANG) {
+      if (Object.prototype.hasOwnProperty.call(student, kunci)) {
+        throw new EducationError(
+          `Konteks "${kunci}" tidak boleh dikirim di data santri; konteks hanya diambil dari sesi dan unit`,
+          400,
+          'CONTEXT_IN_PAYLOAD'
+        );
+      }
+    }
+
+    const studentId = typeof student.id === 'string' ? student.id.trim() : '';
+    if (!POLA_UUID_V4.test(studentId)) {
+      throw new EducationError(
+        'Id santri wajib berupa UUID v4 yang dibuat aplikasi',
+        400,
+        'INVALID_STUDENT_ID'
+      );
+    }
+
+    const namaLengkap = typeof student.full_name === 'string' ? student.full_name.trim() : '';
+    if (namaLengkap === '') {
+      throw new EducationError('Nama lengkap santri wajib diisi', 400, 'FULL_NAME_REQUIRED');
+    }
+
+    const gender = kosong(student.gender) ? null : String(student.gender).trim().toUpperCase();
+    if (gender !== null && gender !== 'L' && gender !== 'P') {
+      throw new EducationError('Jenis kelamin hanya boleh "L" atau "P"', 400, 'GENDER_INVALID');
+    }
+
+    const birthDate = kosong(student.birth_date) ? null : String(student.birth_date).trim();
+    if (birthDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+      throw new EducationError('Tanggal lahir harus berbentuk YYYY-MM-DD', 400, 'BIRTH_DATE_INVALID');
+    }
+
+    const status = kosong(student.status) ? 'ACTIVE' : String(student.status).trim().toUpperCase();
+    if (!STATUS_SANTRI_SAH.includes(status)) {
+      throw new EducationError(
+        `Status santri harus salah satu dari ${STATUS_SANTRI_SAH.join(', ')}`,
+        400,
+        'STATUS_INVALID'
+      );
+    }
+
+    const nickname = kosong(student.nickname) ? null : String(student.nickname).trim();
+    const notes = kosong(student.notes) ? null : String(student.notes).trim();
+
+    // R1: kosong / tidak ada / hanya spasi berarti server membangkitkan nomor.
+    // R2-R4: nilai kiriman klien dipakai verbatim setelah trim — hanya panjang
+    // dan karakter kontrol yang diperiksa, polanya TIDAK dipaksakan.
+    let nomorKlien = null;
+    if (!kosong(student.registration_no)) {
+      if (typeof student.registration_no !== 'string') {
+        throw new EducationError('Nomor induk harus berupa teks', 400, 'REGISTRATION_NO_INVALID');
+      }
+      const nomor = student.registration_no.trim();
+      if (nomor.length > 64) {
+        throw new EducationError('Nomor induk paling panjang 64 karakter', 400, 'REGISTRATION_NO_TOO_LONG');
+      }
+      if (/[\u0000-\u001f\u007f]/.test(nomor)) {
+        throw new EducationError(
+          'Nomor induk tidak boleh memuat baris baru, tab, atau karakter kontrol',
+          400,
+          'REGISTRATION_NO_INVALID_CHARACTERS'
+        );
+      }
+      nomorKlien = nomor;
+    }
+
+    // S2c + U2 + U4: satu kueri unit, SEKALI per pemanggilan. Hasilnya dipakai
+    // untuk memverifikasi organisasi DAN sebagai prefiks nomor induk. Prefiks
+    // sengaja tidak dibaca ulang di dalam loop: bila kode unit berubah di
+    // tengah jalan, satu santri bisa mendapat prefiks berbeda dari yang
+    // diverifikasi, dan tes urutan nomor akan lulus sambil menyembunyikannya.
+    const unit = await this.db
+      .prepare('SELECT id, organization_id, code FROM organization_units WHERE id = ? LIMIT 1')
+      .bind(konteks.unitId)
+      .first();
+
+    if (!unit) {
+      throw new EducationError('Unit tidak ditemukan', 404, 'UNIT_NOT_FOUND');
+    }
+    if (unit.organization_id !== konteks.organizationId) {
+      throw new EducationError(
+        'Unit ini bukan milik organisasi yang sedang dipakai',
+        403,
+        'UNIT_ORG_MISMATCH'
+      );
+    }
+    if (typeof unit.code !== 'string' || unit.code.trim() === '') {
+      throw new EducationError(
+        'Kode unit kosong sehingga nomor induk tidak bisa dibentuk',
+        409,
+        'UNIT_CODE_MISSING'
+      );
+    }
+    const kodeUnit = unit.code;
+
+    /**
+     * Putuskan hasil bentrokan PRIMARY KEY `students.id`.
+     *
+     * Dipakai dua kali: pada pemeriksaan awal dan setelah `db.batch` kalah
+     * balapan dengan permintaan bersamaan. Permintaan yang kalah balapan TIDAK
+     * masuk loop nomor induk — kegagalannya bukan soal nomor.
+     */
+    const putuskanBentrokId = async (err) => {
+      const baris = await bacaSantriById(this.db, studentId);
+      if (!baris) throw err;
+      // Kunci idempotensi adalah (id, organization_id, unit_id) — KETIGANYA.
+      // Memakai (id, organization_id) saja membuat endpoint ini menjadi oracle:
+      // pemanggil bisa menebak sebuah id lalu menyimpulkan keberadaan santri di
+      // unit yang tidak boleh ia lihat, karena barisnya dikembalikan sebagai
+      // `created: false`. Data antarunit tidak otomatis terbuka.
+      if (
+        baris.organization_id !== konteks.organizationId ||
+        baris.unit_id !== konteks.unitId
+      ) {
+        // Satu pesan untuk SEMUA kasus tidak cocok, sengaja identik: pesan yang
+        // berbeda antara "organisasi lain" dan "unit lain" juga menjadi oracle.
+        // Tidak memuat kolom apa pun milik baris itu — bukan nama, bukan nomor,
+        // bukan unitnya.
+        throw new EducationError('Id santri ini sudah dipakai', 409, 'STUDENT_ID_TAKEN');
+      }
+      return { created: false, student: ringkasSantri(baris) };
+    };
+
+    const sudahAda = await bacaSantriById(this.db, studentId);
+    if (sudahAda) return await putuskanBentrokId(
+      new EducationError('Id santri ini sudah dipakai', 409, 'STUDENT_ID_TAKEN')
+    );
+
+    const bangunInsert = (nomorInduk) =>
+      this.db
+        .prepare(
+          `INSERT INTO students (id, organization_id, unit_id, registration_no, full_name, nickname, gender, birth_date, notes, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          studentId,
+          konteks.organizationId,
+          konteks.unitId,
+          nomorInduk,
+          namaLengkap,
+          nickname,
+          gender,
+          birthDate,
+          notes,
+          status
+        );
+
+    // Kolom audit mengikuti bentuk yang sudah dipakai `recordAudit`, tetapi
+    // pernyataan ini disusun sendiri supaya bisa ikut SATU transaksi bersama
+    // baris santri. `ip_address` sengaja tidak diisi: mengumpulkan alamat IP
+    // pengguna adalah data pribadi baru yang belum ada telaahnya.
+    const bangunAudit = (nomorInduk) =>
+      this.db
+        .prepare(
+          `INSERT INTO audit_logs (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+           VALUES (?, ?, ?, 'STUDENT_CREATE', 'STUDENT', ?, ?, ?)`
+        )
+        .bind(
+          generateId('adt'),
+          konteks.unitId,
+          actorUserId,
+          studentId,
+          JSON.stringify({ registration_no: nomorInduk, unit_id: konteks.unitId }),
+          konteks.organizationId
+        );
+
+    /** Satu transaksi: santri dan jejaknya masuk bersama atau tidak sama sekali. */
+    const simpan = (nomorInduk) => this.db.batch([bangunInsert(nomorInduk), bangunAudit(nomorInduk)]);
+
+    const hasilBaru = (nomorInduk) => ({
+      created: true,
+      student: {
+        id: studentId,
+        registration_no: nomorInduk,
+        full_name: namaLengkap,
+        nickname,
+        gender,
+        status
+      }
+    });
+
+    // R5: nomor kiriman klien TIDAK diulang. Kalau bentrok, pengguna harus
+    // melihat nomor yang bentrok itu — bukan nomor lain yang ia tidak pilih.
+    if (nomorKlien !== null) {
+      try {
+        simpan(nomorKlien);
+      } catch (err) {
+        if (bentrokIdSantri(err)) return await putuskanBentrokId(err);
+        if (bentrokNomorInduk(err)) {
+          throw new EducationError(
+            `Nomor induk "${nomorKlien}" sudah dipakai di organisasi ini`,
+            409,
+            'REGISTRATION_NO_TAKEN'
+          );
+        }
+        throw err;
+      }
+      return hasilBaru(nomorKlien);
+    }
+
+    const { berikutnya, awal } = await nomorIndukBerikutnya(this.db, konteks.organizationId, kodeUnit);
+
+    for (let percobaan = 0; percobaan < MAX_REGISTRATION_ATTEMPTS; percobaan += 1) {
+      const nomorInduk = bentukNomorInduk(awal, berikutnya + percobaan);
+      try {
+        simpan(nomorInduk);
+        return hasilBaru(nomorInduk);
+      } catch (err) {
+        if (bentrokIdSantri(err)) return await putuskanBentrokId(err);
+        // Hanya bentrokan nomor induk yang diulang. Galat lain (R2) diteruskan
+        // apa adanya: mengubahnya menjadi 409 akan menyembunyikan kerusakan
+        // yang sebenarnya.
+        if (bentrokNomorInduk(err)) continue;
+        throw err;
+      }
+    }
+
+    throw new EducationError(
+      `Nomor induk otomatis tidak bisa dibuat setelah ${MAX_REGISTRATION_ATTEMPTS} percobaan`,
+      409,
+      'REGISTRATION_EXHAUSTED'
+    );
+  }
+}
+
+/** Nilai sah kolom `students.status` (0030). */
+const STATUS_SANTRI_SAH = ['ACTIVE', 'GRADUATED', 'TRANSFERRED', 'INACTIVE'];
+
+/**
+ * Baris santri menurut id, LINTAS organisasi.
+ *
+ * Sengaja tidak menyaring `organization_id`: pemanggilnya justru perlu tahu
+ * baris itu milik organisasi mana untuk memutuskan 200 atau 409. Yang disaring
+ * adalah apa yang KELUAR — `ringkasSantri()` hanya memilih kolom daftar.
+ */
+async function bacaSantriById(db, studentId) {
+  return await db
+    .prepare(
+      `SELECT id, organization_id, unit_id, registration_no, full_name, nickname, gender, status
+       FROM students
+       WHERE id = ?
+       LIMIT 1`
+    )
+    .bind(studentId)
+    .first();
+}
+
+/** Kolom yang sama dengan daftar santri: tanpa `notes` dan tanpa data wali. */
+function ringkasSantri(row) {
+  return {
+    id: row.id,
+    registration_no: row.registration_no,
+    full_name: row.full_name,
+    nickname: row.nickname,
+    gender: row.gender,
+    status: row.status
+  };
 }

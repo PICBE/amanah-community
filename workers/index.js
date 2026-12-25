@@ -47,8 +47,11 @@ const CSP = [
  *
  * Semua kode di bawah ini terdaftar di migrasi 0001_sprint1_foundation.sql
  * (bagian «11. SEED IZIN INTI» dan pemetaan peran «12»):
- *   - unit:view  → semua peran unit (OWNER, KETUA, PENGURUS, BENDAHARA,
- *                  SEKRETARIS, AUDITOR, GURU_USTAZ, WALI, ANGGOTA)
+ *   - unit:view  → HANYA empat peran: OWNER, BENDAHARA, KETUA, ANGGOTA
+ *                  (0001:178, 191, 199, 208 — satu-satunya grant `p_unit_view`
+ *                  di seluruh migrations/). PENGURUS, SEKRETARIS, AUDITOR,
+ *                  GURU_USTAZ, dan WALI TIDAK memegangnya: komentar lama di
+ *                  sini menulis "semua peran unit" dan itu keliru (F21a).
  *   - unit:edit  → hanya OWNER
  * Tidak ada `unit:update`, `unit:manage`, `org:manage`, dan tidak ada peran
  * `ADMIN` di model ini: jangan dipakai lagi untuk pemeriksaan otorisasi.
@@ -482,14 +485,22 @@ async function handleApiRequest(request, env, url, ctx) {
       if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
       const unitId = unitProfileMatch[1];
       const unit = await orgService.getUnit(unitId);
-      const perms = unit ? await rbacService.getUserPermissions(session.user.id, unitId) : null;
 
-      // Bukan anggota unit dan unit tidak ada dijawab sama (404) supaya
-      // keberadaan unit tenant lain tidak bocor; anggota yang ada tetapi tidak
-      // berizin mendapat 403 yang jujur.
-      if (!unit || !perms || perms.roles.length === 0) {
+      // Gerbang pertama SAMA dengan detail unit dan daftar anggota (F21b):
+      // `isActiveUnitMember`, bukan `perms.roles.length === 0`. Dua pembeda itu
+      // tidak identik — `roles` kosong juga saat baris keanggotaan ACTIVE
+      // menunjuk peran yang tidak ada di tabel `roles` — dan memakai pembeda
+      // berbeda di endpoint yang setara adalah sumber bug. 404 hanya untuk
+      // bukan anggota; anggota aktif selalu dapat jawaban yang jujur.
+      const anggotaAktif = unit
+        ? await rbacService.isActiveUnitMember(session.user.id, unitId)
+        : false;
+
+      if (!unit || !anggotaAktif) {
         return jsonResponse({ success: false, error: 'Unit not found' }, 404, baseHeaders);
       }
+
+      const perms = await rbacService.getUserPermissions(session.user.id, unitId);
 
       if (!perms.permissions.includes(UNIT_PROFILE_PERMISSION)) {
         return jsonResponse({ success: false, error: 'Tidak berwenang mengubah unit ini' }, 403, baseHeaders);
@@ -517,19 +528,40 @@ async function handleApiRequest(request, env, url, ctx) {
     // 6c. Units: Detail & Izin User pada Unit
     //
     // Wajib login DAN menjadi anggota aktif unit ini dengan izin `unit:view`.
-    // Unit yang tidak ada dan unit milik organisasi lain dijawab dengan 404 yang
-    // sama supaya keberadaan unit tenant lain tidak bocor.
+    // Dua sebab penolakan DIPISAH (F21b):
+    //   - bukan anggota aktif (atau unit tidak ada / milik tenant lain) → 404,
+    //     jawaban yang sama seperti unit tak dikenal, supaya keberadaan unit
+    //     tenant lain tidak bocor;
+    //   - anggota aktif tetapi tanpa `unit:view` → 403 yang jujur. Menjawab 404
+    //     di sini menyembunyikan unit dari orang yang justru sudah sah menjadi
+    //     anggotanya, dan membuat "unit tidak ada" tak bisa dibedakan dari
+    //     "Anda kurang izin".
+    // `isActiveUnitMember` dibaca dari database (bukan token), jadi pencabutan
+    // keanggotaan berlaku pada permintaan berikutnya.
     const unitMatch = url.pathname.match(/^\/api\/units\/([^/]+)$/);
     if (unitMatch && request.method === 'GET') {
       if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
       const unitId = unitMatch[1];
       const unit = await orgService.getUnit(unitId);
-      const canView = unit
-        ? await rbacService.hasPermission(session.user.id, unitId, UNIT_VIEW_PERMISSION)
+      const anggotaAktif = unit
+        ? await rbacService.isActiveUnitMember(session.user.id, unitId)
         : false;
 
-      if (!unit || !canView) {
+      if (!unit || !anggotaAktif) {
         return jsonResponse({ success: false, error: 'Unit not found' }, 404, baseHeaders);
+      }
+
+      const canView = await rbacService.hasPermission(
+        session.user.id,
+        unitId,
+        UNIT_VIEW_PERMISSION
+      );
+      if (!canView) {
+        return jsonResponse(
+          { success: false, error: 'Tidak berwenang melihat unit ini' },
+          403,
+          baseHeaders
+        );
       }
 
       const perms = await rbacService.getUserPermissions(session.user.id, unitId);
@@ -541,17 +573,29 @@ async function handleApiRequest(request, env, url, ctx) {
      * ================================================================ */
 
     // Daftar anggota unit (member:view)
+    //
+    // Aturan 403/404 sama dengan detail unit (F21b): bukan anggota aktif → 404,
+    // anggota aktif tanpa `member:view` → 403.
     const membersMatch = url.pathname.match(/^\/api\/units\/([^/]+)\/members$/);
     if (membersMatch && request.method === 'GET') {
       if (!session) return jsonResponse({ success: false, error: 'Unauthorized' }, 401, baseHeaders);
       const unitId = membersMatch[1];
       const unit = await orgService.getUnit(unitId);
-      const canView = unit
-        ? await rbacService.hasPermission(session.user.id, unitId, 'member:view')
+      const anggotaAktif = unit
+        ? await rbacService.isActiveUnitMember(session.user.id, unitId)
         : false;
 
-      if (!unit || !canView) {
+      if (!unit || !anggotaAktif) {
         return jsonResponse({ success: false, error: 'Unit not found' }, 404, baseHeaders);
+      }
+
+      const canView = await rbacService.hasPermission(session.user.id, unitId, 'member:view');
+      if (!canView) {
+        return jsonResponse(
+          { success: false, error: 'Tidak berwenang melihat anggota unit ini' },
+          403,
+          baseHeaders
+        );
       }
 
       const members = await listMembers({ db, unitId });
@@ -2482,6 +2526,132 @@ async function handleApiRequest(request, env, url, ctx) {
           ...educationPaging()
         });
         return jsonResponse({ success: true, data: { students, limit, offset } }, 200, baseHeaders);
+      }
+
+      // POST /api/education/students — daftarkan satu santri.
+      //
+      // Izinnya `student:manage`, BUKAN `student:view_all` dan bukan
+      // `student:view`: membaca daftar dan menambah baris adalah dua wewenang
+      // berbeda, dan peran yang boleh mengenumerasi santri belum tentu boleh
+      // menulis (WALI memegang `student:view` untuk anaknya sendiri).
+      //
+      // Operator yang dipakai di sini adalah yang PALING DEKAT di blok ini:
+      // body lewat `readJsonBody()` (400 dengan pesan umum untuk body kosong,
+      // JSON rusak, dan Content-Type salah), sukses lewat `{ success, data }`,
+      // dan penolakan dari service diteruskan `catch` di ujung
+      // `handleApiRequest` sebagai `{ success: false, error, ...(code) }`.
+      //
+      // Yang sengaja TIDAK dilakukan rute ini:
+      //   - menyusun ulang objek `student`: ia diteruskan apa adanya supaya
+      //     field yang tidak dikenal tetap sampai ke service dan ditolak di
+      //     sana, bukan dibuang diam-diam di sini;
+      //   - menerima badan datar: `{ full_name: ... }` di tingkat atas adalah
+      //     klien yang salah bentuk, bukan klien yang perlu dimaafkan;
+      //   - mengambil konteks dari body. `organization_id`/`unit_id` di mana
+      //     pun adalah percobaan menyuplai konteks dan harus TERLIHAT.
+      if (url.pathname === '/api/education/students' && request.method === 'POST') {
+        const guard = await educationGuard({ permission: 'student:manage' });
+        if (!guard.ok) return guard.response;
+
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        // Kunci konteks di tingkat ATAS body: percobaan menyuplai konteks
+        // ditolak dengan pesan yang menyebut kuncinya, tidak dibersihkan.
+        for (const kunci of [
+          'organizationId',
+          'organization_id',
+          'unitId',
+          'unit_id',
+          'actorUserId',
+          'actor_user_id'
+        ]) {
+          if (Object.prototype.hasOwnProperty.call(body.data, kunci)) {
+            return jsonResponse(
+              {
+                success: false,
+                error: `Konteks "${kunci}" tidak boleh dikirim di body; konteks hanya diambil dari sesi dan unit yang dipilih`,
+                code: 'CONTEXT_IN_PAYLOAD'
+              },
+              400,
+              baseHeaders
+            );
+          }
+        }
+
+        if (!Object.prototype.hasOwnProperty.call(body.data, 'student')) {
+          return jsonResponse(
+            {
+              success: false,
+              error: 'Body permintaan harus memuat objek "student"',
+              code: 'STUDENT_PAYLOAD_MISSING'
+            },
+            400,
+            baseHeaders
+          );
+        }
+
+        const siswa = body.data.student;
+        if (siswa === null || typeof siswa !== 'object' || Array.isArray(siswa)) {
+          return jsonResponse(
+            {
+              success: false,
+              error: 'Data santri wajib dikirim sebagai objek',
+              code: 'STUDENT_PAYLOAD_INVALID'
+            },
+            400,
+            baseHeaders
+          );
+        }
+
+        const hasil = await educationService.createStudent({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          actorUserId: session.user.id,
+          student: siswa
+        });
+
+        // Respons dibaca ULANG dari database, bukan dari objek yang dikirim
+        // klien: field yang gagal tersimpan akan tetap tampak tersimpan, dan
+        // `registration_no` hasil bangkitan server tidak akan pernah muncul di
+        // badan permintaan. `getStudentById()` adalah pembacaan yang sama
+        // dengan rute GET per-anak, jadi kolomnya identik.
+        const tersimpan = await educationService.getStudentById({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          studentId: hasil.student.id
+        });
+
+        // Kunci idempotensi (`id`, `organization_id`, `unit_id`) hidup di
+        // SERVICE, bukan di sini: bila salah satu tidak cocok, service sudah
+        // melempar 409 sebelum rute ini sampai ke baris berikut. Jadi
+        // `created: false` hanya mungkin untuk baris di unit yang sama, dan
+        // pembacaan ulang di atas seharusnya selalu menemukannya.
+        //
+        // Null di sini berarti keadaan TAK TERDUGA (mis. baris hilang di antara
+        // kedua kueri). Jawabannya 409 dengan pesan yang SAMA PERSIS seperti
+        // kasus bentrok — bukan tiga jalan pintas yang semuanya berbohong atau
+        // membocorkan data:
+        //   - 200 dengan `student: null`  -> klien mengira berhasil, tanpa baris;
+        //   - objek dari badan permintaan -> field yang gagal tersimpan tampak
+        //     tersimpan, dan nomor bangkitan server tidak pernah muncul;
+        //   - baris dari service apa adanya -> bisa berasal dari unit lain,
+        //     persis lubang isolasi tenant yang ditutup kunci di atas.
+        if (!tersimpan) {
+          return jsonResponse(
+            { success: false, error: 'Id santri ini sudah dipakai', code: 'STUDENT_ID_TAKEN' },
+            409,
+            baseHeaders
+          );
+        }
+
+        const santri = tersimpan;
+
+        return jsonResponse(
+          { success: true, data: { student: santri, created: hasil.created === true } },
+          hasil.created ? 201 : 200,
+          baseHeaders
+        );
       }
 
       /* -------------------------------------------------- santri per-anak */

@@ -181,9 +181,12 @@ describe('Security: otorisasi manajemen anggota', () => {
     const { unitId } = await buatOrgDenganUnit(owner.token, 'YYS-ANGGOTA');
     tandaiAnggota(anggota.userId, unitId, 'ANGGOTA');
 
-    // ANGGOTA tidak memegang member:view, jadi unit tidak diakui baginya (404).
+    // ANGGOTA tidak memegang member:view, tetapi ia anggota AKTIF unit ini.
+    // F21b: keanggotaan aktif tanpa izin dijawab 403 (bukan 404) — 404 hanya
+    // untuk yang bukan anggota sama sekali, supaya keberadaan unit tidak
+    // terbuka bagi orang luar.
     const daftarAnggota = await apiCall(`/api/units/${unitId}/members`, { token: anggota.token });
-    assert.equal(daftarAnggota.status, 404);
+    assert.equal(daftarAnggota.status, 403);
 
     const undangan = await undang(anggota.token, unitId, 'ANGGOTA', 'lagi@amanah.org');
     assert.equal(undangan.status, 403);

@@ -105,6 +105,27 @@ input:focus, select:focus {
   box-shadow: 0 0 0 2px rgba(21, 94, 69, 0.2);
 }
 
+/* Satu baris per opsi radio. `.form-group` adalah flex KOLOM, jadi setiap
+   anak langsungnya menjadi satu baris penuh: tanpa pembungkus ini, radio dan
+   labelnya jatuh di dua baris berbeda dan terpisah jarak `gap`. Polanya sama
+   dengan `.switch-row` di bawah. */
+.form-radio-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* `input, select` di atas memberi SEMUA input `width: 100%`; radio harus
+   seukuran aslinya, bukan selebar baris. `flex: 0 0 auto` menjaganya agar
+   tidak digencetkan oleh teks label yang panjang di layar sempit. */
+.form-radio {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  padding: 0;
+  accent-color: var(--primary);
+}
+
 .btn {
   display: inline-block;
   padding: 0.75rem 1rem;
