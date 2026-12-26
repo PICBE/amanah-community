@@ -11,11 +11,11 @@ Dokumen ini perlu revisi. Lihat blok STATUS IMPLEMENTASI per
 berdasarkan pemeriksaan fitur vs blueprint.
 
 2026-12-26 — Revisi v2.1-rev1: hitungan status entri seksi
-"STATUS IMPLEMENTASI per 2026-12-26" (baris 171-252) dan
-hitungan status tabel fitur §5 rencana kerja (baris 817-847)
-dicatat berdampingan di §21 — LAMPIRAN REVISI v2.1-rev1 di
-akhir berkas. Keduanya mengukur cakupan berbeda; tidak satu
-pun merangkum seluruh proyek.
+STATUS IMPLEMENTASI per 2026-12-26 dan hitungan status tabel
+fitur §5 rencana kerja (baris 817-847) dicatat berdampingan di
+§21 — LAMPIRAN REVISI v2.1-rev1 di akhir berkas. Keduanya
+mengukur cakupan berbeda; tidak satu pun merangkum seluruh
+proyek.
 
 Isi §1 sampai §18 di bawah ini dibiarkan apa adanya sebagai norma dan
 arsip keputusan. Status implementasi TIDAK ditulis ke dalam §1-§18;
@@ -920,17 +920,17 @@ Pemilik meminta "Blueprint baru — sekarang" dan "catatan untuk
 disesuaikan dalam tahapan pekerjaan". Tafsir yang dipakai: penyesuaian
 tahapan pekerjaan di atas v2.1 yang tetap utuh. Penulisan blueprint
 baru (v2.2/v3.0) tetap pekerjaan terpisah dan DITUNDA. Rujukan:
-CATATAN REVISI 2026-12-26, baris 6-17.
+seksi CATATAN REVISI 2026-12-26 di kepala dokumen.
 
 B. TABEL 1 — status entri blok STATUS per 2026-12-26
-   Cakupan: 23 entri pada seksi "STATUS IMPLEMENTASI per 2026-12-26",
-   baris 171-252 (entri di baris 182-252).
+   Cakupan: 23 entri pada seksi STATUS IMPLEMENTASI per 2026-12-26.
+   Rujukan memakai nama seksi, bukan nomor baris, agar tidak basi bila
+   dokumen ini disisipi di kemudian hari.
 
-   Kategori    Jumlah   Baris entri
-   ADA            8     182, 185, 189, 192, 195, 222, 224, 227
-   SEBAGIAN       4     197, 200, 208, 213
-   BELUM         11     231, 234, 238, 240, 241, 242, 243, 245,
-                        246, 249, 251
+   Kategori    Jumlah
+   ADA            8
+   SEBAGIAN       4
+   BELUM         11
    Total entri   23
 
    ADA (8): akun & sesi; pembatas percobaan masuk; organisasi & unit
@@ -959,8 +959,8 @@ C. TABEL 2 — status tabel fitur §5 rencana kerja per 2026-12-26
    TIDAK ADA         21
 
 D. MENGAPA DUA ANGKA BERBEDA
-Tabel 1 menghitung 23 ENTRI pada seksi "STATUS IMPLEMENTASI per
-2026-12-26" (baris 182-252). Tabel 2 menghitung TABEL FITUR §5 di
+Tabel 1 menghitung 23 ENTRI pada seksi STATUS IMPLEMENTASI per
+2026-12-26. Tabel 2 menghitung TABEL FITUR §5 di
 docs/rencana-kerja-utama.md (baris 817-847), yang menggolongkan fitur
 menurut ada-tidaknya rute dan panel, bukan menurut entri status. Karena
 objek hitungnya berlainan, 8/4/11 dan 8/8/21 tidak dapat dijumlahkan,
@@ -984,20 +984,20 @@ E. RENCANA BERTAHAP
     Lampiran ini tidak memulainya.
 
 F. YANG TIDAK DIUBAH
-- §1 sampai §18 — norma dan arsip keputusan (baris 19-758).
-- §19 KEPUTUSAN YANG HARUS DIKONFIRMASI (baris 873-888).
-- §20 PENUTUP (baris 889-900).
-- Seksi "STATUS IMPLEMENTASI per 2026-12-26" (baris 171-252).
-- Seksi "DAFTAR TUGAS: 21 FITUR YANG BELUM ADA" (baris 262-309).
-- CATATAN REVISI (baris 6-17), kecuali satu penanda bertanggal yang
-  ditambahkan setelah baris 11.
+- §1 sampai §18 — norma dan arsip keputusan.
+- §19 KEPUTUSAN YANG HARUS DIKONFIRMASI SEBELUM IMPLEMENTASI.
+- §20 PENUTUP.
+- Seksi STATUS IMPLEMENTASI per 2026-12-26.
+- Seksi DAFTAR TUGAS: 21 FITUR YANG BELUM ADA.
+- Seksi CATATAN REVISI, kecuali satu penanda bertanggal yang
+  ditambahkan di kepala dokumen.
 Alasan: jejak audit — pembaca harus dapat membandingkan klaim lama
 dengan keadaan sekarang tanpa kehilangan yang lama.
 
 G. RUJUKAN SILANG
-- CATATAN REVISI 2026-12-26 — baris 6-17 dokumen ini.
-- STATUS IMPLEMENTASI per 2026-12-26 — baris 171-252 dokumen ini.
-- DAFTAR TUGAS: 21 FITUR YANG BELUM ADA — baris 262-309 dokumen ini.
+- CATATAN REVISI 2026-12-26 — di kepala dokumen ini.
+- Seksi STATUS IMPLEMENTASI per 2026-12-26 — di akhir §5 dokumen ini.
+- Seksi DAFTAR TUGAS: 21 FITUR YANG BELUM ADA — dokumen ini.
 - Ringkasan hitungan tabel fitur §5 — docs/rencana-kerja-utama.md,
   baris 817 (ringkasan), 819-847 (dua daftar pertama), 849-875
   (daftar TIDAK ADA).
@@ -1007,5 +1007,9 @@ Lampiran ini bertanggal 2026-12-26. Bila modul baru mendarat atau blok
 STATUS diubah, angka di lampiran menjadi basi dan harus diperbarui
 lewat revisi berikutnya (v2.1-rev2) yang diberi tanggal sendiri —
 bukan disunting diam-diam di tempat. Setiap revisi menyebut revisi
-sebelumnya agar jejaknya bersambung.
+sebelumnya agar jejaknya bersambung. Perbaikan rujukan baris pada
+2026-12-26 dilakukan agar rujukan ke blueprint memakai nama seksi
+(stabil terhadap sisipan); rujukan ke docs/rencana-kerja-utama.md tetap
+memakai baris karena berkas itu terpisah dan stabil. Perbaikan ini
+tidak mengubah angka maupun isi tabel.
 ======================================================================
