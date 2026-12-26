@@ -10,6 +10,13 @@ Dokumen ini perlu revisi. Lihat blok STATUS IMPLEMENTASI per
 2026-12-26 di akhir §5. Blueprint baru (v2.2 atau v3.0) akan dibuat
 berdasarkan pemeriksaan fitur vs blueprint.
 
+2026-12-26 — Revisi v2.1-rev1: hitungan status entri seksi
+"STATUS IMPLEMENTASI per 2026-12-26" (baris 171-252) dan
+hitungan status tabel fitur §5 rencana kerja (baris 817-847)
+dicatat berdampingan di §21 — LAMPIRAN REVISI v2.1-rev1 di
+akhir berkas. Keduanya mengukur cakupan berbeda; tidak satu
+pun merangkum seluruh proyek.
+
 Isi §1 sampai §18 di bawah ini dibiarkan apa adanya sebagai norma dan
 arsip keputusan. Status implementasi TIDAK ditulis ke dalam §1-§18;
 tempatnya hanya di blok itu. Dokumen ini bukan pengganti blueprint
@@ -898,3 +905,107 @@ PERSETUJUAN -> BACKUP -> IMPLEMENTASI BERTAHAP -> PENGUJIAN -> PREVIEW
 
 Dokumen ini menjadi baseline MASTER BLUEPRINT v2.1. Perubahan berikutnya
 harus diberi nomor versi dan catatan perubahan.
+
+======================================================================
+§21 — LAMPIRAN REVISI v2.1-rev1 — 2026-12-26
+======================================================================
+
+Lampiran ini TAMBAHAN. Ia bukan bagian naskah asli §1-§20, bukan versi
+baru blueprint, dan tidak menggantikan satu pun seksi yang sudah ada.
+Ia hanya menyegarkan hitungan status dan mencatat tahapan pekerjaan;
+norma, arsip keputusan, dan blok STATUS IMPLEMENTASI tetap utuh.
+
+A. KONTEKS KEPUTUSAN
+Pemilik meminta "Blueprint baru — sekarang" dan "catatan untuk
+disesuaikan dalam tahapan pekerjaan". Tafsir yang dipakai: penyesuaian
+tahapan pekerjaan di atas v2.1 yang tetap utuh. Penulisan blueprint
+baru (v2.2/v3.0) tetap pekerjaan terpisah dan DITUNDA. Rujukan:
+CATATAN REVISI 2026-12-26, baris 6-17.
+
+B. TABEL 1 — status entri blok STATUS per 2026-12-26
+   Cakupan: 23 entri pada seksi "STATUS IMPLEMENTASI per 2026-12-26",
+   baris 171-252 (entri di baris 182-252).
+
+   Kategori    Jumlah   Baris entri
+   ADA            8     182, 185, 189, 192, 195, 222, 224, 227
+   SEBAGIAN       4     197, 200, 208, 213
+   BELUM         11     231, 234, 238, 240, 241, 242, 243, 245,
+                        246, 249, 251
+   Total entri   23
+
+   ADA (8): akun & sesi; pembatas percobaan masuk; organisasi & unit
+   multi-lembaga; anggota & undangan per unit; peran & hak akses
+   (RBAC); bantuan & laporan pengguna; cadangan/restore terenkripsi
+   per organisasi; PWA shell + 4 bahasa + RTL.
+
+   SEBAGIAN (4): notifikasi tertarget + sistem pengiriman;
+   kas/keuangan (akun, kategori, periode, transaksi, persetujuan);
+   inventaris & fasilitas; pendidikan (santri & kelas).
+
+   BELUM (11): template menu per jenis lembaga; waktu ibadah (jadwal
+   sholat); dana terikat; wakaf barang & distribusi; absensi,
+   penilaian, rapor; kegiatan/agenda; pengumuman ke anggota; QR
+   pendaftaran anggota; sinkronisasi offline; lupa sandi via email;
+   cadangan otomatis Google Drive.
+
+C. TABEL 2 — status tabel fitur §5 rencana kerja per 2026-12-26
+   Cakupan: tabel perbandingan fitur §5 di docs/rencana-kerja-utama.md.
+   Bukti: ringkasan baris 817; daftar ADA-SELESAI baris 819-832;
+   daftar ADA-PARSIAL baris 834-847; daftar TIDAK ADA baris 849-875.
+
+   Kategori        Jumlah
+   ADA-SELESAI        8
+   ADA-PARSIAL        8
+   TIDAK ADA         21
+
+D. MENGAPA DUA ANGKA BERBEDA
+Tabel 1 menghitung 23 ENTRI pada seksi "STATUS IMPLEMENTASI per
+2026-12-26" (baris 182-252). Tabel 2 menghitung TABEL FITUR §5 di
+docs/rencana-kerja-utama.md (baris 817-847), yang menggolongkan fitur
+menurut ada-tidaknya rute dan panel, bukan menurut entri status. Karena
+objek hitungnya berlainan, 8/4/11 dan 8/8/21 tidak dapat dijumlahkan,
+dikurangkan, atau saling dijadikan koreksi. Beberapa butir muncul di
+kedua daftar karena satu objek menilai keadaan modul dan objek lain
+menilai butir pekerjaan. Tidak ada angka di lampiran ini yang merangkum
+seluruh keadaan proyek.
+
+E. RENCANA BERTAHAP
+ 1. Push commit + revert — SELESAI. Tujuh commit pada origin/main
+    (d0a7255 .. 0c7db65); `npm test` 607/607, 90 suite, 0 gagal.
+ 2. Absensi + penilaian pendidikan — sesi berikutnya. Dependensi yang
+    sudah ada: izin `attendance:*` dan `assessment:*` disemai di
+    migrasi; santri dan kelas sudah berkode dan berpanel. Kualifikasi
+    dependensi: pencatatan absensi harian TIDAK membutuhkan wali
+    santri; wali santri dibutuhkan untuk absensi yang dilaporkan ke
+    orang tua dan untuk rapor. Rapor juga bergantung pada penilaian.
+ 3. P34 (perbaikan tiruan `getElementById`, menyentuh 21 uji) —
+    DITUNDA; butuh sesi tersendiri karena paling berisiko.
+ 4. Blueprint baru v2.2/v3.0 — DITUNDA sebagai pekerjaan terpisah.
+    Lampiran ini tidak memulainya.
+
+F. YANG TIDAK DIUBAH
+- §1 sampai §18 — norma dan arsip keputusan (baris 19-758).
+- §19 KEPUTUSAN YANG HARUS DIKONFIRMASI (baris 873-888).
+- §20 PENUTUP (baris 889-900).
+- Seksi "STATUS IMPLEMENTASI per 2026-12-26" (baris 171-252).
+- Seksi "DAFTAR TUGAS: 21 FITUR YANG BELUM ADA" (baris 262-309).
+- CATATAN REVISI (baris 6-17), kecuali satu penanda bertanggal yang
+  ditambahkan setelah baris 11.
+Alasan: jejak audit — pembaca harus dapat membandingkan klaim lama
+dengan keadaan sekarang tanpa kehilangan yang lama.
+
+G. RUJUKAN SILANG
+- CATATAN REVISI 2026-12-26 — baris 6-17 dokumen ini.
+- STATUS IMPLEMENTASI per 2026-12-26 — baris 171-252 dokumen ini.
+- DAFTAR TUGAS: 21 FITUR YANG BELUM ADA — baris 262-309 dokumen ini.
+- Ringkasan hitungan tabel fitur §5 — docs/rencana-kerja-utama.md,
+  baris 817 (ringkasan), 819-847 (dua daftar pertama), 849-875
+  (daftar TIDAK ADA).
+
+H. ATURAN PEMBARUAN
+Lampiran ini bertanggal 2026-12-26. Bila modul baru mendarat atau blok
+STATUS diubah, angka di lampiran menjadi basi dan harus diperbarui
+lewat revisi berikutnya (v2.1-rev2) yang diberi tanggal sendiri —
+bukan disunting diam-diam di tempat. Setiap revisi menyebut revisi
+sebelumnya agar jejaknya bersambung.
+======================================================================
