@@ -2716,6 +2716,368 @@ async function handleApiRequest(request, env, url, ctx) {
         });
         return jsonResponse({ success: true, data: { classes, limit, offset } }, 200, baseHeaders);
       }
+
+      /* -------------------------------------------------- sesi absensi */
+      // Gerbang sesi absensi memakai DUA izin yang berbeda sifatnya:
+      //
+      //   - `attendance:record` (0030:293): mengisi absensi. Dipegang OWNER
+      //     dan GURU_USTAZ. Untuk guru cakupannya disaring di service lewat
+      //     `class_teachers`, bukan lewat gerbang ini.
+      //   - `attendance:view_all` (0041): enumerasi seluruh kelas satu unit.
+      //     Dipegang OWNER/KETUA/SEKRETARIS/AUDITOR. GURU dan WALI sengaja
+      //     tidak memegangnya.
+      //
+      // Yang sengaja TIDAK dipakai: `attendance:view`. WALI memegang izin itu
+      // (0030:325) — ia tidak membedakan wali dari guru, jadi memakainya di
+      // sini akan membuka daftar sesi seluruh unit kepada wali. Jalur wali
+      // adalah `listAttendanceByStudent` (per-anak, disaring di service).
+      const educationGuardSesi = async () => {
+        const guru = await educationGuard({ permission: 'attendance:record' });
+        if (guru.ok) return { ok: true, context: guru.context, staff: false };
+        const staf = await educationGuard({ permission: 'attendance:view_all' });
+        if (staf.ok) return { ok: true, context: staf.context, staff: true };
+        // Ditolak keduanya: pesan `guru` dipakai apa adanya supaya penolakan
+        // konteks (organisasi/unit) tetap terbaca seperti rute pendidikan lain.
+        return { ok: false, response: guru.response };
+      };
+
+      // POST /api/education/sessions — buat satu sesi absensi.
+      //
+      // Operator sama dengan POST /students: body lewat `readJsonBody()`,
+      // konteks HANYA dari sesi + unit terpilih, dan percobaan menyuplai
+      // konteks di body ditolak dengan pesan yang menyebut kuncinya.
+      //
+      // `session` diteruskan apa adanya ke service: ia yang memvalidasi
+      // `id` (UUID v4 wajib, dibuat aplikasi), `class_id`, `held_on`,
+      // keunikan (class_id + held_on + subject), dan kepemilikan kelas.
+      // Rute tidak menyusun ulang objek itu: field asing harus sampai ke
+      // service dan ditolak di sana, bukan dibuang diam-diam di sini.
+      if (url.pathname === '/api/education/sessions' && request.method === 'POST') {
+        const guard = await educationGuard({ permission: 'attendance:record' });
+        if (!guard.ok) return guard.response;
+
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        for (const kunci of [
+          'organizationId',
+          'organization_id',
+          'unitId',
+          'unit_id',
+          'actorUserId',
+          'actor_user_id'
+        ]) {
+          if (Object.prototype.hasOwnProperty.call(body.data, kunci)) {
+            return jsonResponse(
+              {
+                success: false,
+                error: `Konteks "${kunci}" tidak boleh dikirim di body; konteks hanya diambil dari sesi dan unit yang dipilih`,
+                code: 'CONTEXT_IN_PAYLOAD'
+              },
+              400,
+              baseHeaders
+            );
+          }
+        }
+
+        if (!Object.prototype.hasOwnProperty.call(body.data, 'session')) {
+          return jsonResponse(
+            {
+              success: false,
+              error: 'Body permintaan harus memuat objek "session"',
+              code: 'SESSION_PAYLOAD_MISSING'
+            },
+            400,
+            baseHeaders
+          );
+        }
+
+        const sesi = body.data.session;
+        if (sesi === null || typeof sesi !== 'object' || Array.isArray(sesi)) {
+          return jsonResponse(
+            {
+              success: false,
+              error: 'Data sesi wajib dikirim sebagai objek',
+              code: 'SESSION_PAYLOAD_INVALID'
+            },
+            400,
+            baseHeaders
+          );
+        }
+
+        const hasil = await educationService.createSession({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          actorUserId: session.user.id,
+          session: sesi
+        });
+
+        // `createSession()` menulis `SESSION_CREATE` sendiri (satu batch
+        // dengan INSERT sesi), jadi rute ini tidak menulis audit apa pun.
+        return jsonResponse(
+          { success: true, data: { session: hasil.session, created: hasil.created === true } },
+          201,
+          baseHeaders
+        );
+      }
+
+      // GET /api/education/sessions — daftar sesi absensi satu unit.
+      //
+      // Guru (`attendance:record`) melihat sesi di unitnya; penyaringan
+      // per-kelas untuk guru yang bukan pengampu dilakukan saat rekap
+      // absensi, bukan di daftar ini. Staf unit (`attendance:view_all`)
+      // melihat daftar yang sama.
+      if (url.pathname === '/api/education/sessions' && request.method === 'GET') {
+        const guard = await educationGuardSesi();
+        if (!guard.ok) return guard.response;
+
+        const { sessions, limit, offset } = await educationService.listSessions({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          classId: url.searchParams.get('classId') || url.searchParams.get('class_id'),
+          from: url.searchParams.get('from'),
+          to: url.searchParams.get('to'),
+          ...educationPaging()
+        });
+        return jsonResponse({ success: true, data: { sessions, limit, offset } }, 200, baseHeaders);
+      }
+
+      // GET /api/education/sessions/:id — satu sesi + santri aktif di kelasnya.
+      //
+      // `getSessionById()` hanya menyaring `organization_id`; `unit_id` ikut
+      // terbaca dari join `classes`. Pemeriksaan unit karena itu dilakukan
+      // DI SINI: sesi milik unit lain dijawab 404, bukan 403 — 403 akan
+      // memberi tahu bahwa id itu hidup di suatu tempat. Sesi yang tidak ada
+      // dan sesi di unit lain karena itu tidak bisa dibedakan dari luar.
+      const sesiPerId = url.pathname.match(/^\/api\/education\/sessions\/([^/]+)$/);
+      if (sesiPerId && request.method === 'GET') {
+        const guard = await educationGuardSesi();
+        if (!guard.ok) return guard.response;
+
+        const sessionId = decodeURIComponent(sesiPerId[1]);
+        const hasil = await educationService.getSessionById({
+          organizationId: guard.context.organizationId,
+          sessionId
+        });
+
+        if (!hasil.session || hasil.session.unit_id !== guard.context.unitId) {
+          return jsonResponse({ success: false, error: 'Sesi tidak ditemukan' }, 404, baseHeaders);
+        }
+
+        return jsonResponse(
+          { success: true, data: { session: hasil.session, santri: hasil.santri } },
+          200,
+          baseHeaders
+        );
+      }
+
+      /* ---------------------------------------------------- absensi */
+      // POST /api/education/attendance — catat absensi satu sesi.
+      //
+      // Gerbang `attendance:record` (OWNER + GURU, 0030), sengaja BUKAN
+      // `educationGuardSesi`: staf yang hanya memegang `attendance:view_all`
+      // boleh melihat tetapi tidak boleh mencatat. WALI tidak memegang
+      // `attendance:record`, jadi ia ditolak 403 oleh gerbang dan tidak pernah
+      // sampai ke service.
+      //
+      // `scope.boleh: false` BUKAN error (mode dictat): service hanya menulis
+      // audit `SCOPE_DENIED` dan tidak menyimpan satu baris pun. Status tetap
+      // 201 seperti POST sesi, dengan `saved: 0` dan `scope.alasan` yang bisa
+      // ditampilkan antarmuka.
+      if (url.pathname === '/api/education/attendance' && request.method === 'POST') {
+        const guard = await educationGuard({ permission: 'attendance:record' });
+        if (!guard.ok) return guard.response;
+
+        const body = await readJsonBody(request);
+        if (!body.ok) return jsonResponse({ success: false, error: body.error }, 400, baseHeaders);
+
+        for (const kunci of [
+          'organizationId',
+          'organization_id',
+          'unitId',
+          'unit_id',
+          'actorUserId',
+          'actor_user_id'
+        ]) {
+          if (Object.prototype.hasOwnProperty.call(body.data, kunci)) {
+            return jsonResponse(
+              {
+                success: false,
+                error: `Konteks "${kunci}" tidak boleh dikirim di body; konteks hanya diambil dari sesi dan unit yang dipilih`,
+                code: 'CONTEXT_IN_PAYLOAD'
+              },
+              400,
+              baseHeaders
+            );
+          }
+        }
+
+        const sessionId = body.data.sessionId;
+        if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+          return jsonResponse(
+            {
+              success: false,
+              error: 'Body permintaan harus memuat "sessionId"',
+              code: 'SESSION_ID_MISSING'
+            },
+            400,
+            baseHeaders
+          );
+        }
+
+        // `records` diteruskan APA ADANYA ke service: ia yang memvalidasi
+        // status, `minutes_late`, keanggotaan santri di kelas, dan menolak
+        // field asing. Rute tidak menyusun ulang barisnya.
+        if (!Array.isArray(body.data.records)) {
+          return jsonResponse(
+            {
+              success: false,
+              error: 'Body permintaan harus memuat array "records"',
+              code: 'RECORDS_MISSING'
+            },
+            400,
+            baseHeaders
+          );
+        }
+
+        const hasil = await educationService.recordAttendance({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          actorUserId: session.user.id,
+          sessionId,
+          records: body.data.records
+        });
+
+        // `recordAttendance()` menulis `ATTENDANCE_SAVE` / `SCOPE_DENIED`
+        // sendiri, jadi rute ini tidak menulis audit apa pun.
+        return jsonResponse({ success: true, data: hasil }, 201, baseHeaders);
+      }
+
+      // GET /api/education/attendance — absensi per santri ATAU per sesi.
+      //
+      // Dua jalur baca yang berbeda cakupannya, jadi gerbangnya juga berbeda:
+      //
+      //  - `?studentId=`: gerbang `attendance:view` (0030:325). WALI memegang
+      //    izin itu, dan justru inilah jalur satu-satunya baginya. Penyaringan
+      //    ke anaknya sendiri dilakukan service lewat `isGuardianOf`; rute
+      //    TIDAK memeriksa wali sendiri.
+      //  - `?sessionId=`: gerbang `educationGuardSesi` (guru `attendance:record`
+      //    ATAU staf `attendance:view_all`). WALI tidak memegang keduanya →
+      //    403. Satu sesi memuat absensi SELURUH kelas, bukan milik satu anak.
+      //
+      // Tanpa keduanya → 400: rute ini tidak punya arti "semua absensi", dan
+      // menebak cakupan default berarti membuka enumerasi.
+      if (url.pathname === '/api/education/attendance' && request.method === 'GET') {
+        const studentId = url.searchParams.get('studentId') || url.searchParams.get('student_id');
+        const sessionId = url.searchParams.get('sessionId') || url.searchParams.get('session_id');
+
+        if (typeof studentId === 'string' && studentId.trim() !== '') {
+          const guard = await educationGuard({ permission: 'attendance:view' });
+          if (!guard.ok) return guard.response;
+
+          const { absensi, limit, offset } = await educationService.listAttendanceByStudent({
+            organizationId: guard.context.organizationId,
+            studentId,
+            actorUserId: session.user.id,
+            from: url.searchParams.get('from'),
+            to: url.searchParams.get('to'),
+            ...educationPaging()
+          });
+
+          return jsonResponse({ success: true, data: { absensi, limit, offset } }, 200, baseHeaders);
+        }
+
+        if (typeof sessionId === 'string' && sessionId.trim() !== '') {
+          const guard = await educationGuardSesi();
+          if (!guard.ok) return guard.response;
+
+          // Dua pemeriksaan BERBEDA, karena itu dua panggilan service:
+          //
+          //   1. `getSessionById()` — apakah sesinya ADA dan milik unit yang
+          //      sedang dipakai. Sesi tidak ada dan sesi unit lain sama-sama
+          //      dijawab 404, bukan 403: 403 akan memberi tahu bahwa id itu
+          //      hidup di suatu tempat. Polanya sama dengan GET /sessions/:id.
+          //   2. `listAttendanceBySession()` — apakah AKTOR berhak membaca isi
+          //      sesi itu (staf semua kelas, guru hanya kelas yang diampu).
+          //      Service menjawab "tidak berhak" dengan `session: null` +
+          //      daftar kosong — nilai yang SAMA dengan sesi tidak ada.
+          //
+          // Karena itu hasil (2) tidak boleh dipakai untuk memutuskan 404:
+          // guru yang tidak mengampu sesi yang sah akan kehilangan bedanya
+          // dengan id yang tidak ada. Setelah (1) memastikan sesinya ada di
+          // unit ini, daftar kosong dari (2) diteruskan sebagai 200 + [] —
+          // sejalan dengan rekap per kelas, yang juga menjawab nol, bukan 404.
+          const sesi = await educationService.getSessionById({
+            organizationId: guard.context.organizationId,
+            sessionId
+          });
+
+          if (!sesi.session || sesi.session.unit_id !== guard.context.unitId) {
+            return jsonResponse({ success: false, error: 'Sesi tidak ditemukan' }, 404, baseHeaders);
+          }
+
+          const hasil = await educationService.listAttendanceBySession({
+            organizationId: guard.context.organizationId,
+            actorUserId: session.user.id,
+            sessionId
+          });
+
+          return jsonResponse(
+            { success: true, data: { session: sesi.session, absensi: hasil.absensi } },
+            200,
+            baseHeaders
+          );
+        }
+
+        return jsonResponse(
+          {
+            success: false,
+            error: 'Sertakan "studentId" (absensi per santri) atau "sessionId" (absensi per sesi)',
+            code: 'ATTENDANCE_FILTER_REQUIRED'
+          },
+          400,
+          baseHeaders
+        );
+      }
+
+      // GET /api/education/attendance/summary — rekap absensi satu kelas.
+      //
+      // Gerbang `educationGuardSesi`: guru (`attendance:record`) dan staf
+      // (`attendance:view_all`). Cakupannya ditegakkan service lewat
+      // `bolehAbsenKelas` — guru di luar pengampu mendapat rekap NOL, bukan
+      // 403, supaya bentuk respons tidak membocorkan keberadaan kelas beserta
+      // angka kehadirannya.
+      //
+      // `classId` WAJIB. `unitId` diambil dari konteks sesi, bukan dari query:
+      // menerimanya dari klien berarti membuka rekap unit lain.
+      if (url.pathname === '/api/education/attendance/summary' && request.method === 'GET') {
+        const guard = await educationGuardSesi();
+        if (!guard.ok) return guard.response;
+
+        const classId = url.searchParams.get('classId') || url.searchParams.get('class_id');
+        if (typeof classId !== 'string' || classId.trim() === '') {
+          return jsonResponse(
+            {
+              success: false,
+              error: 'Parameter "classId" wajib ada untuk rekap absensi',
+              code: 'CLASS_ID_REQUIRED'
+            },
+            400,
+            baseHeaders
+          );
+        }
+
+        const hasil = await educationService.attendanceSummary({
+          organizationId: guard.context.organizationId,
+          unitId: guard.context.unitId,
+          actorUserId: session.user.id,
+          classId,
+          from: url.searchParams.get('from'),
+          to: url.searchParams.get('to')
+        });
+
+        return jsonResponse({ success: true, data: hasil }, 200, baseHeaders);
+      }
     }
 
     return jsonResponse({ success: false, error: 'Endpoint tidak ditemukan' }, 404, baseHeaders);

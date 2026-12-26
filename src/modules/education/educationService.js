@@ -36,6 +36,19 @@ export const MAX_ROWS = 100;
 /** Jumlah baris bawaan bila pemanggil tidak menyebut `limit`. */
 const DEFAULT_LIMIT = 50;
 
+/* ------------------------------------------------------- absensi: tetap */
+
+/** Nilai sah kolom `attendance_records.status` (0038). */
+const STATUS_ABSENSI_SAH = ['HADIR', 'SAKIT', 'IZIN', 'ALPA', 'TERLAMBAT'];
+
+/** Peran unit dengan cakupan penuh: tidak perlu cek `class_teachers`. */
+const PERAN_STAF_UNIT = new Set(['OWNER', 'KETUA', 'SEKRETARIS', 'AUDITOR']);
+
+/** Aksi audit bila cakupan absensi aktor tidak sah (opsi C: hanya saat ditolak). */
+const AUDIT_SCOPE_DENIED = 'EDUCATION_ATTENDANCE_SCOPE_DENIED';
+/** Aksi audit untuk absensi yang disimpan (satu baris per santri). */
+const AUDIT_ATTENDANCE_SAVED = 'EDUCATION_ATTENDANCE_SAVED';
+
 /**
  * Galat layanan pendidikan dengan status HTTP, supaya rute cukup
  * menerjemahkannya menjadi respons tanpa menduplikasi aturan.
@@ -596,6 +609,962 @@ export class EducationService {
       409,
       'REGISTRATION_EXHAUSTED'
     );
+  }
+  /* ------------------------------------------------------------- absensi */
+
+  /**
+   * Apakah aktor boleh mencetak/menulis absensi untuk kelas ini?
+ *
+ * Mode dictat: hasil dicatat ke audit (bila ditolak) atau dibawa dalam
+ * respons `recordAttendance`, TETAP BELUM memblokir pemanggilan. Rute
+ * tetap pemutus keputusan akhir — service hanya melaporkan.
+ *
+ * Peran aktor dibaca dari database (memberships.role_id → roles.code),
+ * bukan dipercayakan dari parameter pemanggil.
+ *
+ * @returns {Promise<{boleh: boolean, alasan: string, role?: string}>}
+ */
+  async bolehAbsenKelas({
+    organizationId,
+    actorUserId,
+    classId,
+    subject
+  } = {}) {
+  if (typeof organizationId !== 'string' || organizationId.trim() === '') {
+    throw new EducationError('Konteks organisasi wajib ada', 400);
+  }
+  if (typeof actorUserId !== 'string' || actorUserId.trim() === '') {
+    throw new EducationError('Id pengguna aktor wajib ada', 400);
+  }
+  if (typeof classId !== 'string' || classId.trim() === '') {
+    throw new EducationError('Id kelas wajib ada', 400);
+  }
+
+  const aktor = await this.db
+    .prepare(`
+      SELECT r.code AS role_code
+      FROM memberships m
+      JOIN roles r ON r.id = m.role_id
+      JOIN classes c ON c.unit_id = m.unit_id
+      WHERE c.id = ? AND c.organization_id = ?
+        AND m.user_id = ? AND m.status = 'ACTIVE'
+      LIMIT 1
+    `)
+    .bind(classId.trim(), organizationId.trim(), actorUserId.trim())
+    .first();
+
+  // Tidak ada anggota aktif di unit ini sama sekali.
+  if (!aktor) {
+    return { boleh: false, alasan: 'Pengguna tidak terdaftar sebagai anggota unit aktif' };
+  }
+
+  const roleCode = aktor.role_code;
+
+  // Staf unit: cakupan penuh, tidak perlu cek class_teachers.
+  if (PERAN_STAF_UNIT.has(roleCode)) {
+    return { boleh: true, alasan: 'staf unit — cakupan penuh', role: roleCode };
+  }
+
+  // Wali: tidak boleh mengisi absensi, tidak ada pengecualian.
+  if (roleCode === 'WALI') {
+    return { boleh: false, alasan: 'wali tidak bisa mengisi absensi', role: roleCode };
+  }
+
+  // Guru: cek class_teachers (is_active=1, subject cocok atau NULL).
+  if (roleCode === 'GURU_USTAZ') {
+    const pengampu = await this.db
+      .prepare(`
+        SELECT ct.subject
+        FROM class_teachers ct
+        WHERE ct.teacher_user_id = ?
+          AND ct.class_id = ?
+          AND ct.is_active = 1
+        LIMIT 1
+      `)
+      .bind(actorUserId.trim(), classId.trim())
+      .first();
+
+    if (!pengampu) {
+      return { boleh: false, alasan: 'kelas belum punya pengampu terdaftar', role: roleCode };
+    }
+
+    // Subject cocok, atau pengampu mengajar semua mapel (subject NULL).
+    if (pengampu.subject === null || pengampu.subject === subject || subject === null) {
+      return { boleh: true, alasan: 'guru mengampu kelas ini', role: roleCode };
+    }
+
+    return {
+      boleh: false,
+      alasan: `guru tidak mengampu "${subject}" di kelas ini`,
+      role: roleCode
+    };
+  }
+
+  // Role lain di unit: tidak ada otorisasi absensi.
+  return { boleh: false, alasan: `peran "${roleCode}" tidak berhak mengisi absensi`, role: roleCode };
+}
+
+/**
+ * Buat satu sesi absensi.
+ *
+ * Sesi hanya boleh dibuat untuk kelas yang milik unit yang sama
+ * (isolasi tenant di SQL, lewat `classes`). Held_on wajib berupa
+ * `YYYY-MM-DD`; subject wajib ada (NULL diizinkan sebagai "tanpa
+ * mapel", tetapi UNIQUE di tegakkan di service karena SQLite
+ * menganggap NULL berbeda-beda — tanpa ini dua sesi tanpa mapel di
+ * hari yang sama bisa lolos tanpa terdeteksi).
+ *
+ * @returns {Promise<{created: boolean, session: object}>}
+ */
+  async createSession({
+  organizationId,
+  unitId,
+  actorUserId,
+  session
+} = {}) {
+  const konteks = pastikanKonteks({ organizationId, unitId });
+
+  if (typeof actorUserId !== 'string' || actorUserId.trim() === '') {
+    throw new EducationError('Sesi pengguna wajib ada untuk membuat sesi', 400, 'ACTOR_REQUIRED');
+  }
+
+  if (session === null || typeof session !== 'object' || Array.isArray(session)) {
+    throw new EducationError('Data sesi wajib dikirim sebagai objek', 400, 'SESSION_PAYLOAD_INVALID');
+  }
+
+  const sessionId = typeof session.id === 'string' ? session.id.trim() : '';
+  if (!POLA_UUID_V4.test(sessionId)) {
+    throw new EducationError(
+      'Id sesi wajib berupa UUID v4 yang dibuat aplikasi',
+      400,
+      'INVALID_SESSION_ID'
+    );
+  }
+
+  const classId = typeof session.class_id === 'string' ? session.class_id.trim() : '';
+  if (!POLA_UUID_V4.test(classId)) {
+    throw new EducationError('Id kelas wajib berupa UUID v4', 400, 'INVALID_CLASS_ID');
+  }
+
+  const heldOn = typeof session.held_on === 'string' ? session.held_on.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(heldOn)) {
+    throw new EducationError('Tanggal pelaksanaan wajib berbentuk YYYY-MM-DD', 400, 'HELD_ON_INVALID');
+  }
+
+  const subject = kosong(session.subject) ? null : String(session.subject).trim();
+  const topic = kosong(session.topic) ? null : String(session.topic).trim();
+  const startsAt = kosong(session.starts_at) ? null : String(session.starts_at).trim();
+  const endsAt = kosong(session.ends_at) ? null : String(session.ends_at).trim();
+  const teacherUserId = typeof session.teacher_user_id === 'string' ? session.teacher_user_id.trim() : null;
+
+  // Kelas harus milik unit dan organisasi yang aktif dipakai.
+  const kelas = await this.db
+    .prepare(`
+      SELECT c.id, c.code, c.name, c.unit_id, c.organization_id
+      FROM classes c
+      WHERE c.id = ? AND c.unit_id = ? AND c.organization_id = ?
+      LIMIT 1
+    `)
+    .bind(classId, konteks.unitId, konteks.organizationId)
+    .first();
+
+  if (!kelas) {
+    throw new EducationError('Kelas tidak ditemukan di unit ini', 404, 'CLASS_NOT_FOUND_IN_UNIT');
+  }
+
+  // Opsi A: UNIQUE (class_id, held_on, subject) ditapkan di service,
+  // termasuk subject NULL, karena SQLite tidak menolak duplikat NULL.
+  const bentrok = await this.db
+    .prepare(`
+      SELECT id
+      FROM class_sessions
+      WHERE organization_id = ? AND class_id = ? AND held_on = ?
+        AND (subject = ? OR (subject IS NULL AND ? IS NULL))
+      LIMIT 1
+    `)
+    .bind(kelas.organization_id, classId, heldOn, subject, subject)
+    .first();
+
+  if (bentrok) {
+    throw new EducationError(
+      `Sesi untuk kelas "${kelas.code}" pada ${heldOn} dengan mapel "${subject ?? '-'}"`
+        + ' sudah ada (UNIQUE class_id + held_on + subject)',
+      409,
+      'SESSION_DUPLICATE'
+    );
+  }
+
+  const baris = await this.db
+    .prepare(`
+      INSERT INTO class_sessions
+        (id, organization_id, class_id, held_on, subject, topic, starts_at, ends_at,
+         teacher_user_id, created_by_user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .bind(
+      sessionId,
+      kelas.organization_id,
+      classId,
+      heldOn,
+      subject,
+      topic,
+      startsAt,
+      endsAt,
+      teacherUserId,
+      actorUserId.trim()
+    )
+    .run();
+
+  if (!baris.success || baris.meta.changes !== 1) {
+    throw new EducationError('Gagal membuat sesi absensi', 500, 'SESSION_CREATE_FAILED');
+  }
+
+  const audit = this.db
+    .prepare(`
+      INSERT INTO audit_logs
+        (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+      VALUES (?, ?, ?, 'SESSION_CREATE', 'SESSION', ?, ?, ?)
+    `)
+    .bind(
+      generateId('adt'),
+      konteks.unitId,
+      actorUserId.trim(),
+      sessionId,
+      JSON.stringify({ class_id: classId, held_on: heldOn, subject }),
+      konteks.organizationId
+    )
+    .run();
+
+  if (!audit.success || audit.meta.changes !== 1) {
+    throw new EducationError('Sesi dibuat tetapi jejak audit gagal', 500, 'SESSION_AUDIT_FAILED');
+  }
+
+  return {
+    created: true,
+    session: {
+      id: sessionId,
+      organization_id: kelas.organization_id,
+      class_id: classId,
+      held_on: heldOn,
+      subject,
+      topic,
+      starts_at: startsAt,
+      ends_at: endsAt,
+      teacher_user_id: teacherUserId
+    }
+  };
+}
+
+/**
+ * Daftar sesi absensi satu unit, dengan filter kelas dan rentang tanggal.
+ *
+ * @returns {Promise<{sessions: object[], limit: number, offset: number}>}
+ */
+  async listSessions({
+  organizationId,
+  unitId,
+  classId,
+  from,
+  to,
+  limit,
+  offset
+} = {}) {
+  const konteks = pastikanKonteks({ organizationId, unitId });
+  const batas = jepitBatas({ limit, offset });
+
+  let sql = `
+    SELECT s.id, s.class_id, c.code AS class_code, c.name AS class_name,
+           s.held_on, s.subject, s.topic, s.starts_at, s.ends_at,
+           s.teacher_user_id, s.created_at
+    FROM class_sessions s
+    JOIN classes c ON c.id = s.class_id
+    WHERE s.organization_id = ? AND c.unit_id = ?
+  `;
+  const params = [konteks.organizationId, konteks.unitId];
+
+  if (typeof classId === 'string' && classId.trim() !== '') {
+    sql += ` AND s.class_id = ?`;
+    params.push(classId.trim());
+  }
+  if (typeof from === 'string' && from.trim() !== '') {
+    sql += ` AND s.held_on >= ?`;
+    params.push(from.trim());
+  }
+  if (typeof to === 'string' && to.trim() !== '') {
+    sql += ` AND s.held_on <= ?`;
+    params.push(to.trim());
+  }
+
+  sql += ` ORDER BY s.held_on DESC, s.created_at DESC LIMIT ? OFFSET ?`;
+  params.push(batas.limit, batas.offset);
+
+  const rows = await this.db.prepare(sql).bind(...params).all();
+
+  return {
+    sessions: rows.results || [],
+    limit: batas.limit,
+    offset: batas.offset
+  };
+}
+
+/**
+ * Satu sesi beserta daftar santri yang terdaftar AKTIF di kelasnya.
+ *
+ * Kolom santri minimum (tanpa data wali). Urutan: registration_no lalu id.
+ *
+ * @returns {Promise<{session: object|null, santri: object[]}>}
+ */
+  async getSessionById({ organizationId, sessionId } = {}) {
+  if (typeof organizationId !== 'string' || organizationId.trim() === '') {
+    throw new EducationError('Konteks organisasi wajib ada', 400);
+  }
+  if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+    throw new EducationError('Id sesi wajib ada', 400);
+  }
+
+  const session = await this.db
+    .prepare(`
+      SELECT s.id, s.organization_id, s.class_id, c.code AS class_code,
+             c.name AS class_name, c.unit_id,
+             s.held_on, s.subject, s.topic, s.starts_at, s.ends_at,
+             s.teacher_user_id, s.created_at
+      FROM class_sessions s
+      JOIN classes c ON c.id = s.class_id
+      WHERE s.id = ? AND s.organization_id = ?
+      LIMIT 1
+    `)
+    .bind(sessionId.trim(), organizationId.trim())
+    .first();
+
+  if (!session) {
+    return { session: null, santri: [] };
+  }
+
+  const santri = await this.db
+    .prepare(`
+      SELECT st.id, st.registration_no, st.full_name, st.nickname,
+             st.gender, st.status
+      FROM class_enrollments e
+      JOIN students st ON st.id = e.student_id
+      WHERE e.class_id = ? AND e.status = 'ACTIVE'
+        AND st.organization_id = ? AND st.unit_id = ?
+      ORDER BY st.registration_no ASC, st.id ASC
+    `)
+    .bind(session.class_id, organizationId.trim(), session.unit_id)
+    .all();
+
+  return {
+    session,
+    santri: santri.results || []
+  };
+}
+
+/**
+ * Catat (atau perbarui) absensi satu sesi.
+ *
+ * Upsert per (session_id, student_id): baris yang sama diperbarui
+ * bukan disisipkan dua kali. CHECK minutes_late dipertahankan: hanya
+ * TERLAMBAT yang boleh membawa menit keterlambatan. Santri yang tidak
+ * terdaftar di kelas ditolak. `bolehAbsenKelas` selalu dipanggil
+ * (mode dictat): bila `boleh: false`, audit scope ditulis dalam
+ * `db.batch` yang sama — atomik bersama upsert absensi. Bila `boleh:
+ * true`, tidak ada audit scope.
+ *
+ * @returns {Promise<{saved: number, scope: {boleh, alasan}, records: object[]}>}
+ */
+  async recordAttendance({
+    organizationId,
+  unitId,
+  actorUserId,
+  sessionId,
+  records
+} = {}) {
+  const konteks = pastikanKonteks({ organizationId, unitId });
+
+  if (typeof actorUserId !== 'string' || actorUserId.trim() === '') {
+    throw new EducationError('Sesi pengguna wajib ada untuk mencatat absensi', 400, 'ACTOR_REQUIRED');
+  }
+  if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+    throw new EducationError('Id sesi wajib ada', 400, 'SESSION_ID_REQUIRED');
+  }
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new EducationError('Daftar absensi wajib diisi minimal satu baris', 400, 'RECORDS_REQUIRED');
+  }
+
+  const session = await this.db
+    .prepare(`
+      SELECT s.id, s.class_id, c.unit_id, c.code AS class_code, s.subject
+      FROM class_sessions s
+      JOIN classes c ON c.id = s.class_id
+      WHERE s.id = ? AND s.organization_id = ?
+      LIMIT 1
+    `)
+    .bind(sessionId.trim(), konteks.organizationId)
+    .first();
+
+  if (!session) {
+    throw new EducationError('Sesi tidak ditemukan di organisasi ini', 404, 'SESSION_NOT_FOUND');
+  }
+
+  // Mode dictat — hasil selalu dibawa ke respons.
+  const scope = await this.bolehAbsenKelas({
+    organizationId: konteks.organizationId,
+    actorUserId: actorUserId.trim(),
+    classId: session.class_id,
+    subject: session.subject
+  });
+
+  const catatAbsensi = [];
+  const catatAuditSimpan = [];
+  const catatAudit = [];
+
+  for (const record of records) {
+    const studentId = typeof record.student_id === 'string' ? record.student_id.trim() : '';
+    if (!POLA_UUID_V4.test(studentId)) {
+      throw new EducationError('Id santri wajib berupa UUID v4', 400, 'INVALID_STUDENT_ID');
+    }
+
+    const status = typeof record.status === 'string' ? record.status.trim().toUpperCase() : '';
+    if (!STATUS_ABSENSI_SAH.includes(status)) {
+      throw new EducationError(
+        `Status absensi "${status}" tidak sah`,
+        400,
+        'ATTENDANCE_STATUS_INVALID'
+      );
+    }
+
+    const minutesLate = kosong(record.minutes_late) ? null : Number(record.minutes_late);
+    if (minutesLate !== null && (!Number.isFinite(minutesLate) || minutesLate < 0)) {
+      throw new EducationError('Menit keterlambatan harus berupa angka nol atau lebih', 400, 'MINUTES_LATE_INVALID');
+    }
+    if (status !== 'TERLAMBAT' && minutesLate !== null) {
+      throw new EducationError(
+        'Menit keterlambatan hanya boleh diisi bila status TERLAMBAT',
+        400,
+        'MINUTES_LATE_ONLY_FOR_LATE'
+      );
+    }
+
+    const note = kosong(record.note) ? null : String(record.note).trim();
+
+    // Santri harus terdaftar AKTIF di kelas ini (isolasi tenant).
+    const anggota = await this.db
+      .prepare(`
+        SELECT 1 AS ok
+        FROM class_enrollments e
+        WHERE e.class_id = ? AND e.student_id = ? AND e.status = 'ACTIVE'
+        LIMIT 1
+      `)
+      .bind(session.class_id, studentId)
+      .first();
+
+    if (!anggota) {
+      throw new EducationError(
+        `Santri ${studentId} tidak terdaftar aktif di kelas ${session.class_code}`,
+        400,
+        'STUDENT_NOT_IN_CLASS'
+      );
+    }
+
+    // Absensi dan jejak simpan HANYA ditulis bila scope mengizinkan.
+    // Penolakan scope tidak boleh menyimpan data apa pun; jejaknya
+    // dicatat terpisah sebagai EDUCATION_ATTENDANCE_SCOPE_DENIED di bawah.
+    if (scope.boleh !== false) {
+      const recordId = generateId('atd');
+      catatAbsensi.push(this.db.prepare(`
+      INSERT INTO attendance_records
+        (id, organization_id, session_id, student_id, status, minutes_late, note,
+         recorded_by_user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (session_id, student_id) DO UPDATE SET
+        status = excluded.status,
+        minutes_late = excluded.minutes_late,
+        note = excluded.note,
+        recorded_by_user_id = excluded.recorded_by_user_id,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    `).bind(
+        recordId,
+        konteks.organizationId,
+        sessionId.trim(),
+        studentId,
+        status,
+        minutesLate,
+        note,
+        actorUserId.trim()
+      ));
+
+      catatAuditSimpan.push(this.db.prepare(`
+      INSERT INTO audit_logs
+        (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+      VALUES (?, ?, ?, 'ATTENDANCE_SAVE', 'ATTENDANCE_RECORD', ?, ?, ?)
+    `).bind(
+        generateId('adt'),
+        konteks.unitId,
+        actorUserId.trim(),
+        studentId,
+        JSON.stringify({
+          session_id: sessionId.trim(),
+          status,
+          minutes_late: minutesLate,
+          note
+        }),
+        konteks.organizationId
+      ));
+    }
+  }
+
+  // Opsi C: audit scope HANYA bila boleh: false, dalam batch yang sama
+  // dengan upsert absensi (atomik).
+  if (scope.boleh === false) {
+    catatAudit.push(this.db.prepare(`
+      INSERT INTO audit_logs
+        (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+      VALUES (?, ?, ?, ?, 'SESSION', ?, ?, ?)
+    `).bind(
+      generateId('adt'),
+      konteks.unitId,
+      actorUserId.trim(),
+      AUDIT_SCOPE_DENIED,
+      sessionId.trim(),
+      JSON.stringify({
+        actor_user_id: actorUserId.trim(),
+        session_id: sessionId.trim(),
+        class_id: session.class_id,
+        subject: session.subject,
+        alasan: scope.alasan
+      }),
+      konteks.organizationId
+    ));
+  }
+
+  const results = this.db.batch([...catatAbsensi, ...catatAuditSimpan, ...catatAudit]);
+
+  // `saved` = jumlah baris absensi yang benar-benar tertulis. Audit
+  // (ATTENDANCE_SAVE / SCOPE_DENIED) tidak boleh ikut terhitung: ia
+  // bukan absensi, dan pemanggil memakainya untuk tahu berapa santri
+  // tersimpan.
+  const hasilAbsensi = results.slice(0, catatAbsensi.length);
+
+  return {
+    saved: hasilAbsensi.filter((r) => r.meta.changes > 0).length,
+    scope: { boleh: scope.boleh, alasan: scope.alasan },
+    records: records.map((r) => ({
+      student_id: r.student_id,
+      status: typeof r.status === 'string' ? r.status.trim().toUpperCase() : r.status,
+      minutes_late: kosong(r.minutes_late) ? null : Number(r.minutes_late)
+    }))
+  };
+}
+
+/**
+ * Perbarui satu baris absensi (koreksi).
+ *
+ * @returns {Promise<{updated: boolean, record: object|null}>}
+ */
+  async updateAttendance({
+  organizationId,
+  unitId,
+  actorUserId,
+  sessionId,
+  studentId,
+  status,
+  minutes_late,
+  note
+} = {}) {
+  const konteks = pastikanKonteks({ organizationId, unitId });
+
+  if (typeof actorUserId !== 'string' || actorUserId.trim() === '') {
+    throw new EducationError('Sesi pengguna wajib ada untuk memperbarui absensi', 400, 'ACTOR_REQUIRED');
+  }
+  if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+    throw new EducationError('Id sesi wajib ada', 400, 'SESSION_ID_REQUIRED');
+  }
+  if (typeof studentId !== 'string' || studentId.trim() === '') {
+    throw new EducationError('Id santri wajib ada', 400, 'STUDENT_ID_REQUIRED');
+  }
+
+  const baris = await this.db
+    .prepare(`
+      SELECT ar.id, ar.session_id, ar.student_id, ar.status, ar.minutes_late, ar.note,
+             s.class_id, c.code AS class_code
+      FROM attendance_records ar
+      JOIN class_sessions s ON s.id = ar.session_id
+      JOIN classes c ON c.id = s.class_id
+      WHERE ar.id = ? AND ar.organization_id = ?
+      LIMIT 1
+    `)
+    .bind(studentId.trim(), konteks.organizationId)
+    .first();
+
+  if (!baris) {
+    return { updated: false, record: null };
+  }
+
+  const statusBaru = kosong(status) ? baris.status : String(status).trim().toUpperCase();
+  if (!STATUS_ABSENSI_SAH.includes(statusBaru)) {
+    throw new EducationError(`Status absensi "${statusBaru}" tidak sah`, 400, 'ATTENDANCE_STATUS_INVALID');
+  }
+
+  let minutesBaru = baris.minutes_late;
+  if (!kosong(minutes_late)) {
+    minutesBaru = Number(minutes_late);
+    if (!Number.isFinite(minutesBaru) || minutesBaru < 0) {
+      throw new EducationError('Menit keterlambatan harus berupa angka nol atau lebih', 400, 'MINUTES_LATE_INVALID');
+    }
+  }
+  if (statusBaru !== 'TERLAMBAT' && minutesBaru !== null) {
+    throw new EducationError('Menit keterlambatan hanya boleh diisi bila status TERLAMBAT', 400, 'MINUTES_LATE_ONLY_FOR_LATE');
+  }
+
+  const noteBaru = kosong(note) ? baris.note : String(note).trim();
+
+  const updated = await this.db
+    .prepare(`
+      UPDATE attendance_records
+      SET status = ?, minutes_late = ?, note = ?,
+          recorded_by_user_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE id = ?
+    `)
+    .bind(statusBaru, minutesBaru, noteBaru, actorUserId.trim(), baris.id)
+    .run();
+
+  const audit = this.db
+    .prepare(`
+      INSERT INTO audit_logs
+        (id, unit_id, actor_user_id, action, target_type, target_id, diff_json, organization_id)
+      VALUES (?, ?, ?, 'ATTENDANCE_UPDATE', 'ATTENDANCE_RECORD', ?, ?, ?)
+    `).bind(
+      generateId('adt'),
+      konteks.unitId,
+      actorUserId.trim(),
+      baris.id,
+      JSON.stringify({
+        session_id: baris.session_id,
+        student_id: baris.student_id,
+        sebelum: { status: baris.status, minutes_late: baris.minutes_late, note: baris.note },
+        sesudah: { status: statusBaru, minutes_late: minutesBaru, note: noteBaru }
+      }),
+      konteks.organizationId
+    )
+    .run();
+
+  return {
+    updated: updated.success && updated.meta.changes === 1,
+    record: {
+      id: baris.id,
+      session_id: baris.session_id,
+      student_id: baris.student_id,
+      status: statusBaru,
+      minutes_late: minutesBaru,
+      note: noteBaru
+    }
+  };
+}
+
+/**
+ * Daftar absensi satu santri, dengan rentang tanggal opsional.
+ *
+ * Bila pemanggil adalah wali, data hanya dikembalikan bila ia wali aktif
+ * dari santri tersebut (isGuardianOf). Bukan anak → kosong, bukan 404,
+ * sehingga wali tidak bisa menebak keberadaan anak lain.
+ *
+ * @returns {Promise<{absensi: object[], limit: number, offset: number}>}
+ */
+  async listAttendanceByStudent({
+  organizationId,
+  studentId,
+  actorUserId,
+  from,
+  to,
+  limit,
+  offset
+} = {}) {
+  if (typeof organizationId !== 'string' || organizationId.trim() === '') {
+    throw new EducationError('Konteks organisasi wajib ada', 400);
+  }
+  if (typeof studentId !== 'string' || studentId.trim() === '') {
+    throw new EducationError('Id santri wajib ada', 400);
+  }
+  if (typeof actorUserId !== 'string' || actorUserId.trim() === '') {
+    throw new EducationError('Sesi pengguna wajib ada untuk membaca absensi', 400, 'ACTOR_REQUIRED');
+  }
+
+  const santri = await this.db
+    .prepare(`
+      SELECT id, unit_id FROM students WHERE id = ? AND organization_id = ? LIMIT 1
+    `)
+    .bind(studentId.trim(), organizationId.trim())
+    .first();
+
+  if (!santri) {
+    return { absensi: [], limit: 0, offset: 0 };
+  }
+
+  // Gerbang akses. URUTAN PENTING: wali diperiksa lebih dulu.
+  // `student_guardians` tidak menyimpan unit, dan wali sah tidak boleh
+  // kehilangan akses ke anaknya sendiri hanya karena ia juga berperan
+  // lain (mis. guru) — kalau peran dicek dulu, kasus itu jadi kosong.
+  const waliDari = await this.isGuardianOf({
+    userId: actorUserId.trim(),
+    studentId: studentId.trim()
+  });
+
+  if (!waliDari) {
+    // Bukan wali santri ini → hanya staf unit santri yang berhak.
+    // Guru membaca lewat listAttendanceBySession/attendanceSummary;
+    // peran lain, dan siapa pun di luar unit santri, tidak berhak.
+    const aktor = await this.db
+      .prepare(`
+        SELECT r.code AS role_code
+        FROM memberships m
+        JOIN roles r ON r.id = m.role_id
+        WHERE m.user_id = ? AND m.unit_id = ? AND m.status = 'ACTIVE'
+        LIMIT 1
+      `)
+      .bind(actorUserId.trim(), santri.unit_id)
+      .first();
+
+    if (!aktor || !PERAN_STAF_UNIT.has(aktor.role_code)) {
+      // Kosong, bukan 404: jangan bocorkan keberadaan santri lain.
+      return { absensi: [], limit: 0, offset: 0 };
+    }
+  }
+
+  const batas = jepitBatas({ limit, offset });
+
+  let sql = `
+    SELECT ar.id, ar.session_id, ar.status, ar.minutes_late, ar.note,
+           ar.recorded_by_user_id, ar.created_at,
+           s.held_on, s.subject, s.class_id, c.code AS class_code
+    FROM attendance_records ar
+    JOIN class_sessions s ON s.id = ar.session_id
+    JOIN classes c ON c.id = s.class_id
+    WHERE ar.student_id = ? AND ar.organization_id = ?
+  `;
+  const params = [studentId.trim(), organizationId.trim()];
+
+  if (typeof from === 'string' && from.trim() !== '') {
+    sql += ` AND s.held_on >= ?`;
+    params.push(from.trim());
+  }
+  if (typeof to === 'string' && to.trim() !== '') {
+    sql += ` AND s.held_on <= ?`;
+    params.push(to.trim());
+  }
+
+  sql += ` ORDER BY s.held_on DESC, s.created_at DESC LIMIT ? OFFSET ?`;
+  params.push(batas.limit, batas.offset);
+
+  const rows = await this.db.prepare(sql).bind(...params).all();
+
+  return {
+    absensi: rows.results || [],
+    limit: batas.limit,
+    offset: batas.offset
+  };
+}
+
+/**
+ * Daftar semua absensi satu sesi.
+ *
+ * @returns {Promise<{session: object|null, absensi: object[]}>}
+ */
+  async listAttendanceBySession({
+  organizationId,
+  actorUserId,
+  sessionId
+ } = {}) {
+  if (typeof organizationId !== 'string' || organizationId.trim() === '') {
+   throw new EducationError('Konteks organisasi wajib ada', 400);
+  }
+  // Aktor WAJIB. Tanpa ini, penyaringan peran di bawah tidak punya dasar, dan
+  // sesi mana pun di organisasi terbaca oleh siapa pun yang memegang satu izin
+  // di unitnya — termasuk guru yang tidak mengampu kelas itu.
+  if (typeof actorUserId !== 'string' || actorUserId.trim() === '') {
+   throw new EducationError('Sesi pengguna wajib ada untuk membaca absensi', 400, 'ACTOR_REQUIRED');
+  }
+  if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+   throw new EducationError('Id sesi wajib ada', 400);
+  }
+
+    const session = await this.db
+      .prepare(`
+        SELECT s.id, s.organization_id, s.class_id, c.unit_id, c.code AS class_code,
+               s.held_on, s.subject
+        FROM class_sessions s
+        JOIN classes c ON c.id = s.class_id
+        WHERE s.id = ? AND s.organization_id = ?
+        LIMIT 1
+      `)
+      .bind(sessionId.trim(), organizationId.trim())
+      .first();
+
+    if (!session) {
+      return { session: null, absensi: [] };
+    }
+
+    // Penyaringan peran — SEBELUM satu baris absensi dibaca.
+    //
+    // Tanpa ini, setiap pemegang izin di unit yang sama membaca absensi kelas
+    // mana pun: guru A melihat absensi kelas yang diampu guru B. Absensi anak
+    // adalah data sensitif, jadi penolakan di sini menghasilkan DAFTAR KOSONG,
+    // bukan 403: rute di atasnya yang memutuskan status, dan di sana pun
+    // `unit_id` diperiksa supaya sesi unit lain berhenti sebagai 404.
+    const aktor = await this.db
+      .prepare(`
+        SELECT r.code AS role_code
+        FROM memberships m
+        JOIN roles r ON r.id = m.role_id
+        JOIN classes c ON c.unit_id = m.unit_id
+        WHERE c.id = ? AND c.organization_id = ?
+          AND m.user_id = ? AND m.status = 'ACTIVE'
+        LIMIT 1
+      `)
+      .bind(session.class_id, session.organization_id, actorUserId.trim())
+      .first();
+
+    // Tidak ada anggota aktif di unit kelas ini → tidak berhak.
+    if (!aktor) {
+      return { session: null, absensi: [] };
+    }
+
+    const roleCode = aktor.role_code;
+
+    // Wali TIDAK membaca absensi per sesi: satu sesi memuat SELURUH santri
+    // kelas. Jalurnya `listAttendanceByStudent`, yang menyaring ke anaknya.
+    if (roleCode === 'WALI') {
+      return { session: null, absensi: [] };
+    }
+
+    // Staf unit: cakupan penuh, sama seperti `bolehAbsenKelas`.
+    if (!PERAN_STAF_UNIT.has(roleCode)) {
+      // Guru: hanya kelas yang benar-benar diampu (is_active = 1).
+      if (roleCode === 'GURU_USTAZ') {
+        const pengampu = await this.db
+          .prepare(`
+            SELECT ct.id
+            FROM class_teachers ct
+            WHERE ct.teacher_user_id = ? AND ct.class_id = ? AND ct.is_active = 1
+            LIMIT 1
+          `)
+          .bind(actorUserId.trim(), session.class_id)
+          .first();
+
+        if (!pengampu) {
+          return { session: null, absensi: [] };
+        }
+      } else {
+        // Peran lain di unit ini tidak berhak membaca absensi.
+        return { session: null, absensi: [] };
+      }
+    }
+
+    const rows = await this.db
+      .prepare(`
+        SELECT ar.id, ar.student_id, st.registration_no, st.full_name,
+               ar.status, ar.minutes_late, ar.note, ar.recorded_by_user_id,
+               ar.created_at
+        FROM attendance_records ar
+        JOIN students st ON st.id = ar.student_id
+        WHERE ar.session_id = ? AND ar.organization_id = ?
+        ORDER BY st.registration_no ASC, st.id ASC
+      `)
+      .bind(sessionId.trim(), session.organization_id)
+      .all();
+
+    return {
+      session,
+      absensi: rows.results || []
+    };
+  }
+
+/**
+ * Rekap absensi per status untuk satu kelas dalam rentang tanggal.
+ *
+ * @returns {Promise<{summary: {HADIR: number, SAKIT: number, IZIN: number,
+ *   ALPA: number, TERLAMBAT: number}, total: number}>}
+ */
+  async attendanceSummary({
+    organizationId,
+    unitId,
+    actorUserId,
+    classId,
+    from,
+    to
+  } = {}) {
+    const konteks = pastikanKonteks({ organizationId, unitId });
+
+    // Aktor WAJIB: rekap satu kelas adalah ringkasan kehadiran SELURUH santri
+    // kelas itu. Tanpa pemeriksaan aktor di sini, setiap guru di unit membaca
+    // rekap kelas yang bukan diampunya.
+    if (typeof actorUserId !== 'string' || actorUserId.trim() === '') {
+      throw new EducationError('Sesi pengguna wajib ada untuk membaca rekap absensi', 400, 'ACTOR_REQUIRED');
+    }
+
+    if (typeof classId !== 'string' || classId.trim() === '') {
+      throw new EducationError('Id kelas wajib ada untuk rekap absensi', 400);
+    }
+
+    const kelas = await this.db
+      .prepare(`SELECT id FROM classes WHERE id = ? AND unit_id = ? AND organization_id = ? LIMIT 1`)
+      .bind(classId, konteks.unitId, konteks.organizationId)
+      .first();
+
+    if (!kelas) {
+      throw new EducationError('Kelas tidak ditemukan di unit ini', 404, 'CLASS_NOT_FOUND_IN_UNIT');
+    }
+
+    // Cakupan rekap = cakupan mengisi absensi. Memakai `bolehAbsenKelas` yang
+    // SAMA dengan jalur tulis (bukan salinan logikanya) menjamin ketiganya
+    // tidak bisa menyimpang: staf unit boleh, GURU_USTAZ hanya kelas yang
+    // diampu (class_teachers aktif), WALI dan peran lain tidak boleh.
+    // `subject: null` = cakupan tingkat kelas, karena rekap tidak per mapel.
+    const izin = await this.bolehAbsenKelas({
+      organizationId: konteks.organizationId,
+      actorUserId: actorUserId.trim(),
+      classId: String(classId).trim(),
+      subject: null
+    });
+
+    if (!izin.boleh) {
+      // Kosong dan nol, bukan 403: pola yang sama dengan listAttendanceByStudent
+      // dan listAttendanceBySession — jangan membocorkan bahwa kelas itu ada
+      // beserta angka kehadirannya lewat bentuk respons.
+      return { summary: { HADIR: 0, SAKIT: 0, IZIN: 0, ALPA: 0, TERLAMBAT: 0 }, total: 0 };
+    }
+
+    // attendance_records tidak punya class_id → filter lewat session.
+    let sql = `
+      SELECT ar.status AS status, COUNT(*) AS jumlah
+      FROM attendance_records ar
+      JOIN class_sessions s ON s.id = ar.session_id
+      WHERE s.class_id = ? AND ar.organization_id = ?
+    `;
+    const params = [classId, konteks.organizationId];
+
+    if (typeof from === 'string' && from.trim() !== '') {
+      sql += ` AND s.held_on >= ?`;
+      params.push(from.trim());
+    }
+    if (typeof to === 'string' && to.trim() !== '') {
+      sql += ` AND s.held_on <= ?`;
+      params.push(to.trim());
+    }
+
+    sql += ` GROUP BY ar.status`;
+
+    const rows = await this.db.prepare(sql).bind(...params).all();
+
+    const rekap = { HADIR: 0, SAKIT: 0, IZIN: 0, ALPA: 0, TERLAMBAT: 0 };
+    let total = 0;
+    for (const row of rows.results || []) {
+      if (Object.prototype.hasOwnProperty.call(rekap, row.status)) {
+        rekap[row.status] = row.jumlah;
+      }
+      total += row.jumlah;
+    }
+
+    return { summary: rekap, total };
   }
 }
 
