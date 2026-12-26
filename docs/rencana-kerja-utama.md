@@ -652,11 +652,149 @@ sebelumnya, bukan diulang di blok dokumentasi ini.
 
 ---
 
+## Hasil B6
+
+B6 berbunyi "panel OWNER tetap ada di DOM setelah logout". Pertanyaannya bukan
+apakah panelnya kelihatan — melainkan apakah sisa markup milik sesi sebelumnya
+masih **terbaca** oleh akun berikutnya di perangkat yang sama. Dua jawaban yang
+mungkin: (i) sisa kosmetik — node masih di DOM tetapi tidak memuat data dan
+tidak bisa dipicu; atau (ii) kebocoran — nama santri, kelas, atau tombol
+tindakan masih bisa dibaca atau diklik tanpa sesi. Seksi ini mencatat mengapa
+jawabannya **(i)**, dan bukti mana yang menopangnya.
+
+### (a) Rantai logout — siapa memanggil siapa
+
+| Titik | Acuan relatif (nama, bukan nomor baris) | Apa yang terjadi |
+|---|---|---|
+| Tombol keluar | `logout()` di `public/src/app.js`, dipasang pada `#btn-logout` | Satu-satunya pintu keluar biasa |
+| Panggilan ke modul | di dalam `logout()`, sebelum `localStorage.removeItem('amanah_token')` | `if (window.AmanahEducation) window.AmanahEducation.close();` — dengan komentar yang menyebut B6 secara eksplisit: nama santri dan kelas milik sesi ini tidak boleh tersisa untuk akun berikutnya |
+| Penutup panel | `close()` di `public/src/education-ui.js` | Menyembunyikan panel, `resetState()`, lalu **mengosongkan wadah** `#education-sections` (`host.innerHTML = ''`) dan teks `#education-status` |
+| Gambar ulang layar | `renderView()` di akhir `logout()` | Layar masuk dilukis ulang |
+
+Kuncinya: `close()` **tidak berhenti pada `hidden`**. Baris pengosong wadah ada
+di dalam `close()` sendiri, dengan komentar yang menyatakan sebabnya — markup
+hasil `buildSections()` tetap tertinggal kalau hanya `resetState()` yang
+dipanggil, karena `resetState()` hanya membersihkan state di memori.
+
+### (b) Penjaga kedua — gerbang token di `reload()`
+
+`reload()` di `public/src/education-ui.js` memeriksa token sebelum memuat apa
+pun. Tanpa token ia mengosongkan `students`, `classes`, pesan galat, **mematikan
+ketiga izin** (`studentsAllowed`, `classesAllowed`, `studentsManageAllowed`),
+membangun ulang kerangka kosong, dan berhenti. Jadi bahkan bila panel dibuka
+paksa sesudah logout, isinya kerangka tanpa data — bukan daftar santri lama.
+
+### (c) Tombol tindakan tidak tinggal sebagai sasaran
+
+`#btn-tambah-santri` hanya dibuat di dalam gerbang
+`if (state.studentsManageAllowed)` saat `buildSections()` berjalan, dan node
+itu ikut terhapus bersama `host.innerHTML = ''` di `close()`. Handler kliknya
+sendiri memang **tidak** memeriksa status login — ia hanya membuka wadah
+formulir — tetapi tanpa node di DOM tidak ada yang bisa memicunya.
+`open()` pun tidak bisa dipanggil ulang tanpa sesi: satu-satunya pemanggilnya
+adalah tombol unit di daftar unit, dan daftar itu baru ada setelah login.
+
+### (d) Status
+
+- **Verdict: (i) kosmetik, bukan kebocoran.** Setelah logout panel OWNER hanya
+  tersisa sebagai elemen kosong dan tersembunyi; tidak ada data sesi sebelumnya
+  yang terbaca, dan tidak ada tombol tindakan yang bisa diklik.
+- **Kapan perbaikan ini masuk:** `git blame` menunjukkan penjaga di `logout()`
+  dan pengosongan wadah di `close()` berasal dari commit `c81b2c4` — perbaikan
+  B6 ikut di commit sesi ini, bukan sudah ada sebelumnya.
+- **Tidak ada uji regresi B6**, dan itu keputusan pemilik: verdict (i)
+  menyatakan tidak ada kebocoran, jadi tidak ada perilaku yang perlu dijaga
+  asersi baru.
+- Status butir B6 di tabel keputusan ditandai `SELESAI` atas keputusan pemilik
+  yang menerima verdict (i), bukan karena hijau tes.
+- Belum ada push atau deploy.
+
+---
+
+## Hasil F21a
+
+F21a berbunyi "deskripsi peran vs matriks izin": apakah teks yang menjelaskan
+sebuah peran kepada manusia cocok dengan izin yang benar-benar dipegang peran
+itu. Pemeriksaan dilakukan pada satu peran yang paling menonjol
+ketidakcocokannya — **SEKRETARIS** (`role_unit_secretary`) — dengan membaca
+seed peran, seluruh pemberian izin di `migrations/`, tes yang mengunci matriks,
+dan komentar yang menjelaskan model izin.
+
+**Verdict: (a) DESKRIPSI SALAH.** Deskripsi peran menjanjikan tiga tugas yang
+tidak satu pun didukung izin — dan dua di antaranya tidak punya izin apa pun di
+seluruh model.
+
+### (a) Bukti
+
+- **Deskripsi peran** di `migrations/0001_sprint1_foundation.sql`, seksi
+  "10. SEED PERAN DASAR": `Sekretaris` / `SEKRETARIS` dijelaskan sebagai
+  **"Pengelola persuratan, profil, dan arsip"**.
+- **Izin yang diberikan** — delapan izin, semuanya bidang pendidikan:
+  `p_student_view`, `p_student_manage`, `p_class_manage`, `p_attendance_view`,
+  `p_assessment_view`, `p_report_publish` (dari `0030_pendidikan_foundasi.sql`,
+  dengan komentar `-- SEKRETARIS: administrasi siswa`), ditambah `p_class_view`
+  (`0039_pendidikan_izin_class_view.sql`) dan `p_student_view_all`
+  (`0040_pendidikan_izin_student_view_all.sql`).
+- **Izin yang TIDAK diberikan** — `unit:view` ("Melihat profil unit"). Grant
+  `p_unit_view` hanya ada empat di seluruh `migrations/`, untuk **OWNER,
+  BENDAHARA, KETUA, dan ANGGOTA** (seksi "12. PEMETAAN PERAN -> IZIN AWAL" di
+  `0001_sprint1_foundation.sql`). SEKRETARIS tidak memegang `unit:view` maupun
+  `unit:edit`.
+- **Persuratan dan arsip tidak punya izin sama sekali.** Dari 34 kode izin yang
+  pernah ada di `migrations/`, tidak ada satu pun yang berkaitan dengan
+  persuratan, surat, atau arsip. Kata "persuratan" hanya muncul sekali di
+  seluruh `migrations/` — justru di deskripsi peran itu sendiri.
+- **Matriksnya bukan kelalaian.** Ketiga migrasi pendidikan menuliskan alasan
+  per peran secara eksplisit (mis. pengecualian WALI dari `class:view` dan
+  `student:view_all` karena kedua izin itu bersifat enumerasi), dan tes
+  `tests/integration/rute-pendidikan-tulis.test.js` mengunci matriks itu
+  langsung lewat DB: `SEKRETARIS` **wajib** punya `student:manage`, sedangkan
+  `KETUA`, `GURU_USTAZ`, dan `WALI` wajib tidak.
+
+### (b) Perbaikan
+
+- **Deskripsi diperbaiki** di `migrations/0001_sprint1_foundation.sql`: dari
+  "Pengelola persuratan, profil, dan arsip" menjadi **"Administrasi pendidikan:
+  data siswa, kelas, absensi, penilaian, dan publikasi rapor"** — memetakan
+  tepat delapan izin yang dipegang peran itu.
+- **Komentar sisa disinkronkan.** Header model perizinan di
+  `tests/integration/unit-membership.test.js` masih menulis
+  `unit:view → semua peran unit`; sekarang menyebut hanya OWNER, BENDAHARA,
+  KETUA, ANGGOTA, dan menyatakan PENGURUS, SEKRETARIS, AUDITOR, GURU_USTAZ,
+  serta WALI tidak memegangnya — sama dengan komentar di `workers/index.js`
+  (blok "IZIN UNIT") dan header `tests/integration/otorisasi-unit.test.js`.
+- `grep persuratan` di `migrations/` setelah perbaikan: **kosong**.
+  `grep "semua peran unit"` di `tests/`: **kosong**.
+
+### (c) Catatan
+
+- **Asersi "SEKRETARIS tanpa `unit:view`" belum ada dan sengaja ditunda** —
+  keputusan pemilik. Saat ini yang menahan ketiadaan izin itu hanya seed, bukan
+  tes; bila kelak ingin dikunci, itu blok tersendiri.
+- Frasa "semua peran unit" yang masih tersisa di `workers/index.js` (blok
+  "IZIN UNIT") **disengaja**: itu kalimat yang menyatakan komentar lama keliru
+  dan merujuk F21a, bukan klaim yang berlaku.
+- Perbaikan ini **bukan** perubahan matriks. Menambah `unit:view` kepada
+  SEKRETARIS akan mengubah desain izin yang sedang dinyatakan sah oleh komentar
+  produksi dan tes; itu keputusan pemilik yang lebih besar dan tidak diambil di
+  sini.
+
+### (d) Status
+
+- F21a selesai: deskripsi peran dan komentar sisa sudah sinkron dengan matriks.
+- `npm test` → `# tests 607`, `# suites 90`, `# pass 607`, `# fail 0`; hijau itu
+  hanya menandakan tidak ada yang rusak — bukti F21a tetap kutipan seed di atas.
+- Tiga berkas berubah: `migrations/0001_sprint1_foundation.sql`,
+  `tests/integration/unit-membership.test.js`, dan dokumen ini.
+- Belum ada push atau deploy.
+
+---
+
 ## Keputusan pemilik yang menunggu
 
 Daftar ini mencatat butir yang **belum dikerjakan** dan menunggu keputusan
-pemilik. Baris berstatus `SELESAI` (F16, F18, F19, F20, F21b, F22, P35, B5,
-Radio ponsel) tetap
+pemilik. Baris berstatus `SELESAI` (F16, F18, F19, F20, F21a, F21b, F22, P35,
+B5, B6, Radio ponsel) tetap
 dibiarkan di tabel supaya jejaknya tidak hilang, tetapi tidak lagi menunggu
 apa pun. Kolom "Rekomendasi controller" adalah usulan, bukan keputusan.
 
@@ -668,10 +806,10 @@ apa pun. Kolom "Rekomendasi controller" adalah usulan, bukan keputusan.
 | **F18** | `nickname` masih di-trim di klien | Kerjakan — satu keluarga dengan G2-7/G2-8 | SELESAI — baris `nickname:` di objek `studentData` terverifikasi benar (trim hanya predikat); asersi F18a/F18b/F18c + sabotase |
 | **F19** | "nama berisi spasi saja ditolak" tidak dijaga asersi | Kerjakan — asersi baru + siklus | SELESAI — asersi F19 + F19-kontrol + siklus sabotase |
 | **F20** | `genderLabel` `for="student-gender"` menunjuk id tidak ada | Kerjakan — konfirmasi di run ini via X2 | SELESAI — produksi sudah benar (label grup tanpa `for`); asersi F20a/F20b + sabotase |
-| **F21a** | Deskripsi peran vs matriks izin | Keputusan pemilik — bukan pekerjaan teknis | MENUNGGU |
+| **F21a** | Deskripsi peran vs matriks izin | Selesai — verdict (a) deskripsi salah, bukan matriks | SELESAI — deskripsi `role_unit_secretary` di `migrations/0001_sprint1_foundation.sql` diubah dari "Pengelola persuratan, profil, dan arsip" menjadi "Administrasi pendidikan: data siswa, kelas, absensi, penilaian, dan publikasi rapor"; komentar sisa `unit:view → semua peran unit` di `tests/integration/unit-membership.test.js` disinkronkan; `unit:view` memang hanya OWNER/BENDAHARA/KETUA/ANGGOTA dan tidak ada izin persuratan/arsip di seluruh model; asersi "SEKRETARIS tanpa `unit:view`" ditunda; seksi "Hasil F21a" |
 | **F21b** | 404 untuk anggota sah | Selesai — asersi dua rute + sabotase 403→404 | SELESAI — anggota aktif tanpa izin dijawab **403**, 404 hanya untuk bukan anggota; asersi di `tests/integration/member-otorisasi.test.js` (rute daftar anggota) dan `tests/integration/otorisasi-unit.test.js` (rute detail unit); sabotase cabang 403→404 memerahkan asersi daftar anggota saja; seksi "Hasil F21b" |
 | **F22** | `app.js` menelan galat tanpa jejak | Kerjakan — satu keluarga dengan F8 dan P14 | SELESAI — asersi F22a/F22b + F22c; jejak `console.error` di `catch` `loadUnitAccess()` terukur |
-| **B6** (baru) | Panel OWNER tetap ada di DOM setelah logout | Keputusan pemilik — perlu diselidiki dulu | MENUNGGU |
+| **B6** (baru) | Panel OWNER tetap ada di DOM setelah logout | Selesai — verdict (i) kosmetik, bukan kebocoran | SELESAI — `logout()` memanggil `AmanahEducation.close()`, dan `close()` menyembunyikan panel **serta** mengosongkan `#education-sections` (`host.innerHTML = ''`) + teks `#education-status`; `reload()` tanpa token mengosongkan data dan mematikan izin; `#btn-tambah-santri` hilang bersama pengosongan wadah; perbaikan masuk commit `c81b2c4`; seksi "Hasil B6" |
 | **B5** (baru) | Validasi native menahan submit lebih dulu; jalur pesan aplikasi belum terpicu | Kerjakan — asersi dua sisi + dua siklus sabotase | SELESAI — asersi **B5-1** (`novalidate` terpasang di formulir) dan **B5-2** (nama kosong: nol request, `#student-full-name-error` terlihat, teks `education.requiredFullName`); tiap sisi punya bukti merah sendiri; `npm test` 603/603 · 89 suite; seksi "Hasil sabotase B5" |
 | **Radio ponsel** (baru) | Tata letak radio Jenis Kelamin di ponsel | Selesai — R1 empat tes independen + tiga siklus sabotase | SELESAI — asersi **R1-L**, **R1-P**, **R1-judul**, **R1-jumlah** (keberadaan dua radio `student-gender-L`/`student-gender-P`, bukan hitungan baris); tiap baris punya bukti merah sendiri; bawaan CSS `.form-radio-row` + pembungkus `div.form-radio-row`; `npm test` 607/607 · 90 suite; seksi "Hasil sabotase Radio ponsel" |
 
@@ -686,8 +824,13 @@ apa pun. Kolom "Rekomendasi controller" adalah usulan, bukan keputusan.
    + tiga siklus sabotase. Lihat seksi "Hasil sabotase Radio ponsel".
 5. ~~**B5**~~ — **selesai.** Asersi dua sisi + dua sabotase. Lihat seksi
    "Hasil sabotase B5".
-6. **F21a, B6** — keputusan pemilik. ~~**F21b**~~ — **selesai.** Aturan
+6. ~~**F21a**~~ — **selesai.** Verdict (a): deskripsi peran dan komentar sisa
+   disinkronkan dengan matriks; matriks tidak diubah. Lihat seksi
+   "Hasil F21a". ~~**F21b**~~ — **selesai.** Aturan
    403/404 dikunci dua asersi + sabotase 403→404. Lihat seksi "Hasil F21b".
+   ~~**B6**~~ — **selesai.** Verdict (i) kosmetik: `close()` mengosongkan
+   `#education-sections`, bukan hanya menyembunyikan panel. Lihat seksi
+   "Hasil B6".
 7. **P34** — tunda, paling berisiko.
 
 Urutan di atas hanya usulan urutan kerja, bukan persetujuan atas butir mana

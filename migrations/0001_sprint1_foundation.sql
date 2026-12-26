@@ -152,7 +152,7 @@ INSERT OR IGNORE INTO roles (id, code, name, scope, description) VALUES
   ('role_unit_leader',      'KETUA',            'Ketua / Kepala',   'UNIT',     'Pimpinan operasional unit'),
   ('role_unit_officer',     'PENGURUS',         'Pengurus',         'UNIT',     'Pengurus umum unit'),
   ('role_unit_treasurer',   'BENDAHARA',        'Bendahara',        'UNIT',     'Pengelola kas dan keuangan unit'),
-  ('role_unit_secretary',   'SEKRETARIS',       'Sekretaris',       'UNIT',     'Pengelola persuratan, profil, dan arsip'),
+  ('role_unit_secretary',   'SEKRETARIS',       'Sekretaris',       'UNIT',     'Administrasi pendidikan: data siswa, kelas, absensi, penilaian, dan publikasi rapor'),
   ('role_unit_auditor',     'AUDITOR',          'Auditor Unit',     'UNIT',     'Pemeriksa laporan dan kas unit'),
   ('role_unit_teacher',     'GURU_USTAZ',       'Guru / Ustaz',     'UNIT',     'Pendidik / pengajar kelas'),
   ('role_unit_guardian',    'WALI',             'Wali Murid/Santri','UNIT',     'Wali sah peserta didik'),

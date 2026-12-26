@@ -8,7 +8,9 @@ import worker from '../../workers/index.js';
  *
  * Model perizinan yang diuji adalah yang benar-benar ada di seed
  * `migrations/0001_sprint1_foundation.sql`:
- *   - unit:view  → semua peran unit
+ *   - unit:view  → hanya OWNER, BENDAHARA, KETUA, ANGGOTA (0001:178, 191, 199,
+ *     208 — satu-satunya grant `p_unit_view` di seluruh migrations/). PENGURUS,
+ *     SEKRETARIS, AUDITOR, GURU_USTAZ, dan WALI TIDAK memegangnya (F21a)
  *   - unit:edit  → hanya OWNER
  *   - member:invite → OWNER, KETUA
  *   - member:view → BENDAHARA, KETUA, OWNER
