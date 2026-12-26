@@ -768,9 +768,13 @@ seluruh model.
 
 ### (c) Catatan
 
-- **Asersi "SEKRETARIS tanpa `unit:view`" belum ada dan sengaja ditunda** —
-  keputusan pemilik. Saat ini yang menahan ketiadaan izin itu hanya seed, bukan
-  tes; bila kelak ingin dikunci, itu blok tersendiri.
+- **Asersi "SEKRETARIS tanpa `unit:view`" — diputuskan TIDAK ditambahkan
+  (freeze)**, bukan dihapus dari catatan ini. Alasannya: seed sudah benar sejak
+  awal dan tidak ada riwayat regresi yang perlu dicegah, sehingga asersi itu
+  tidak diperlukan untuk menjaga perilaku yang sudah benar. Catatan ini
+  dipertahankan supaya pembaca berikutnya tahu bahwa asersi itu pernah
+  dipertimbangkan dan sengaja tidak dibuat — bukan terlewat. Bila nanti
+  diperlukan, itu pekerjaan terpisah di luar F21a.
 - Frasa "semua peran unit" yang masih tersisa di `workers/index.js` (blok
   "IZIN UNIT") **disengaja**: itu kalimat yang menyatakan komentar lama keliru
   dan merujuk F21a, bukan klaim yang berlaku.
@@ -806,7 +810,7 @@ apa pun. Kolom "Rekomendasi controller" adalah usulan, bukan keputusan.
 | **F18** | `nickname` masih di-trim di klien | Kerjakan — satu keluarga dengan G2-7/G2-8 | SELESAI — baris `nickname:` di objek `studentData` terverifikasi benar (trim hanya predikat); asersi F18a/F18b/F18c + sabotase |
 | **F19** | "nama berisi spasi saja ditolak" tidak dijaga asersi | Kerjakan — asersi baru + siklus | SELESAI — asersi F19 + F19-kontrol + siklus sabotase |
 | **F20** | `genderLabel` `for="student-gender"` menunjuk id tidak ada | Kerjakan — konfirmasi di run ini via X2 | SELESAI — produksi sudah benar (label grup tanpa `for`); asersi F20a/F20b + sabotase |
-| **F21a** | Deskripsi peran vs matriks izin | Selesai — verdict (a) deskripsi salah, bukan matriks | SELESAI — deskripsi `role_unit_secretary` di `migrations/0001_sprint1_foundation.sql` diubah dari "Pengelola persuratan, profil, dan arsip" menjadi "Administrasi pendidikan: data siswa, kelas, absensi, penilaian, dan publikasi rapor"; komentar sisa `unit:view → semua peran unit` di `tests/integration/unit-membership.test.js` disinkronkan; `unit:view` memang hanya OWNER/BENDAHARA/KETUA/ANGGOTA dan tidak ada izin persuratan/arsip di seluruh model; asersi "SEKRETARIS tanpa `unit:view`" ditunda; seksi "Hasil F21a" |
+| **F21a** | Deskripsi peran vs matriks izin | Selesai — verdict (a) deskripsi salah, bukan matriks | SELESAI — deskripsi `role_unit_secretary` di `migrations/0001_sprint1_foundation.sql` diubah dari "Pengelola persuratan, profil, dan arsip" menjadi "Administrasi pendidikan: data siswa, kelas, absensi, penilaian, dan publikasi rapor"; komentar sisa `unit:view → semua peran unit` di `tests/integration/unit-membership.test.js` disinkronkan; `unit:view` memang hanya OWNER/BENDAHARA/KETUA/ANGGOTA dan tidak ada izin persuratan/arsip di seluruh model; asersi "SEKRETARIS tanpa `unit:view`" dibekukan (tidak ditambahkan, alasannya tercatat); seksi "Hasil F21a" |
 | **F21b** | 404 untuk anggota sah | Selesai — asersi dua rute + sabotase 403→404 | SELESAI — anggota aktif tanpa izin dijawab **403**, 404 hanya untuk bukan anggota; asersi di `tests/integration/member-otorisasi.test.js` (rute daftar anggota) dan `tests/integration/otorisasi-unit.test.js` (rute detail unit); sabotase cabang 403→404 memerahkan asersi daftar anggota saja; seksi "Hasil F21b" |
 | **F22** | `app.js` menelan galat tanpa jejak | Kerjakan — satu keluarga dengan F8 dan P14 | SELESAI — asersi F22a/F22b + F22c; jejak `console.error` di `catch` `loadUnitAccess()` terukur |
 | **B6** (baru) | Panel OWNER tetap ada di DOM setelah logout | Selesai — verdict (i) kosmetik, bukan kebocoran | SELESAI — `logout()` memanggil `AmanahEducation.close()`, dan `close()` menyembunyikan panel **serta** mengosongkan `#education-sections` (`host.innerHTML = ''`) + teks `#education-status`; `reload()` tanpa token mengosongkan data dan mematikan izin; `#btn-tambah-santri` hilang bersama pengosongan wadah; perbaikan masuk commit `c81b2c4`; seksi "Hasil B6" |
