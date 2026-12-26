@@ -2,6 +2,20 @@ AMANAH COMMUNITY MASTER BLUEPRINT v2.1 Platform Multi-Komunitas dan
 Multi-Lembaga Dokumen Audit, Arsitektur, dan Persiapan Pengembangan
 Tanggal: 18 Desember 2026
 
+======================================================================
+CATATAN REVISI (2026-12-26)
+======================================================================
+
+Dokumen ini perlu revisi. Lihat blok STATUS IMPLEMENTASI per
+2026-12-26 di akhir §5. Blueprint baru (v2.2 atau v3.0) akan dibuat
+berdasarkan pemeriksaan fitur vs blueprint.
+
+Isi §1 sampai §18 di bawah ini dibiarkan apa adanya sebagai norma dan
+arsip keputusan. Status implementasi TIDAK ditulis ke dalam §1-§18;
+tempatnya hanya di blok itu. Dokumen ini bukan pengganti blueprint
+baru, dan keberadaan catatan ini tidak berarti normanya sudah
+diperbarui.
+
 ====================================================================== 1.
 TUJUAN DOKUMEN
 ======================================================================
@@ -152,6 +166,148 @@ hak akses. - Jangan menampilkan semua menu kepada semua pengguna. -
 Pengguna dapat memiliki peran berbeda pada unit yang berbeda. - Modul
 dapat dinyalakan/dimatikan tanpa merusak data modul lain. - Menu yang
 dinonaktifkan tidak boleh menghapus data historisnya.
+
+----------------------------------------------------------------------
+STATUS IMPLEMENTASI per 2026-12-26
+----------------------------------------------------------------------
+
+Blok ini TAMBAHAN, bukan bagian naskah asli §5. Baris menu di atas
+tetap utuh sebagai norma/rancangan dan tidak diubah. Status di bawah
+diambil dari isi repositori (migrasi, rute, panel), bukan dari niat.
+Legenda: ADA = kode + rute + panel ada; SEBAGIAN = fondasi ada, belum
+lengkap; BELUM = rancangan saja, belum ada kode.
+
+Fitur                          Status     Bukti
+--------------------------------------------------------------------------
+Akun & sesi (daftar, masuk,   ADA        workers/index.js
+keluar, ubah sandi)                      (/api/auth/*), src/modules/
+                                         auth/, migrations/0001, 0015
+Pembatas percobaan masuk      ADA        src/modules/auth/
+                                         loginAttemptService.js,
+                                         migrations/0015,
+                                         tests/unit/login-attempts*
+Organisasi & unit multi-      ADA        src/modules/organization/,
+lembaga                                  src/modules/orgs/, migrations/
+                                         0010-0013
+Anggota & undangan per unit   ADA        src/modules/members/,
+                                         migrations/0008,
+                                         public/src/app.js
+Peran & hak akses (RBAC)      ADA        src/modules/rbac/, migrasi seed
+                                         izin
+Notifikasi tertarget +        SEBAGIAN   src/modules/notifications/;
+sistem pengiriman                        Web Push (VAPID) belum diuji
+                                         di produksi Cloudflare
+Kas / Keuangan (akun,         SEBAGIAN   src/modules/finance/,
+kategori, periode, transaksi,            workers/index.js
+persetujuan)                             (/api/finance/*), migrations/
+                                         0019, 0020, 0031, 0032, 0034,
+                                         0035, 0037, panel finance.* di
+                                         public/index.html. Belum dipakai
+                                         lembaga nyata; laporan agregat
+                                         belum ada
+Inventaris & fasilitas        SEBAGIAN   src/modules/inventory/,
+(barang, stok opname,                    workers/index.js
+selisih)                                 (/api/inventory/*), migrations/
+                                         0021, 0032, 0036,
+                                         public/src/inventory-ui.js
+Pendidikan: santri & kelas    SEBAGIAN   src/modules/education/
+                                         educationService.js,
+                                         workers/index.js
+                                         (/api/education/students,
+                                         /classes), migrations/0030,
+                                         0038, 0039, 0040,
+                                         public/src/education-ui.js.
+                                         Wali santri, absensi, penilaian,
+                                         rapor BELUM ada
+Bantuan & laporan pengguna    ADA        src/modules/support/,
+(nomor AC-<tahun>-<nnnn>)                migrations/0014
+Cadangan/restore terenkripsi  ADA        src/modules/backup/,
+per organisasi                           tests/audit/
+                                         backup-adversarial.mjs
+PWA shell + 4 bahasa + RTL    ADA        public/manifest.webmanifest,
+                                         public/sw.js,
+                                         public/src/locales/{id,en,ar,
+                                         zh-Hans}.js
+Template menu per jenis       BELUM      institution_type baru dipakai
+lembaga                                  untuk label & penargetan
+                                         notifikasi
+Waktu ibadah (jadwal sholat)  BELUM      Hanya kolom preferensi
+                                         prayer_reminders; tidak ada
+                                         mesin hitung, tidak ada handler
+                                         scheduled()
+Dana terikat (peruntukan      BELUM      Belum ada tabel maupun alur
+khusus)
+Wakaf barang & distribusi     BELUM      Belum ada skema
+Absensi, penilaian, rapor     BELUM      Izin disemai, tabel belum ada
+Kegiatan / agenda             BELUM      Belum ada tabel kegiatan
+Pengumuman ke anggota         BELUM      Saluran notifikasi ada, modul
+                                         pengumuman belum
+QR pendaftaran anggota        BELUM      Belum ada
+Sinkronisasi offline          BELUM      Service worker hanya meng-cache
+(IndexedDB / outbox)                     shell; saat koneksi putus tidak
+                                         bisa menyimpan perubahan
+Lupa sandi via email          BELUM      Rancangan tertulis di
+                                         docs/security/lupa-password.md
+Cadangan otomatis Google      BELUM      Belum ada integrasi
+Drive
+
+Cara memeriksa sendiri: ls migrations/ (30 migrasi), ls src/modules/
+(auth, backup, education, finance, inventory, members, notifications,
+organization, orgs, platform, rbac, support), grep -rl "finance:" src
+workers (hasilnya workers/index.js, yaitu rute keuangan). Direktori
+src/modules/institutions/ yang disebut versi awal v1.1 tidak ada;
+padanannya education/, finance/, inventory/, dan platform/.
+
+----------------------------------------------------------------------
+DAFTAR TUGAS: 21 FITUR YANG BELUM ADA (urut dependensi)
+----------------------------------------------------------------------
+
+Urutan ini mengikuti ketergantungan: yang di atas dibutuhkan oleh yang
+di bawah. Tanda [P] = prioritas berikutnya yang disepakati.
+
+Fondasi (harus lebih dulu)
+ 1. [P] Sinkronisasi offline (IndexedDB / outbox) - tanpa ini modul
+    lapangan (absensi, kegiatan) tidak bisa dipakai di masjid/sekolah
+    yang sinyalnya buruk.
+ 2. Template menu & modul per jenis lembaga - gerbang semua menu di
+    atas; butuh daftar modul aktif per unit.
+ 3. Wali santri / wali murid (relasi anggota ke santri) - prasyarat
+    absensi yang dilaporkan ke orang tua dan rapor.
+
+Pendidikan
+ 4. [P] Absensi santri/siswa (harian & per mata pelajaran).
+ 5. [P] Penilaian (nilai per mata pelajaran / capaian).
+ 6. Rapor / kenaikan tingkat - butuh 4 dan 5.
+ 7. Jadwal pelajaran & kalender akademik.
+ 8. Perkembangan baca Al-Qur'an, tahsin & tahfiz (khusus TPQ/TPA).
+ 9. Data asrama, gedung/kamar, penempatan kamar (khusus pesantren).
+10. Izin keluar/pulang santri.
+11. Konsumsi & kesehatan santri (data minimal, akses terbatas).
+
+Kegiatan & komunikasi
+12. [P] Kegiatan / agenda (jadwal kegiatan, peserta, presensi kegiatan).
+13. [P] Pengumuman ke anggota (terbit, target per unit/kelompok usia).
+14. Waktu ibadah: mesin jadwal sholat + handler scheduled() - prasyarat
+    pengingat otomatis.
+15. Aspirasi / laporan warga (komunitas RT/RW).
+
+Keuangan lanjutan
+16. Dana terikat (dana dengan peruntukan khusus) - butuh mesin kas yang
+    sudah ada.
+17. Laporan keuangan agregat lintas unit + ekspor.
+18. Wakaf barang & distribusi - butuh 16 dan inventaris.
+
+Inventaris lanjutan
+19. Pemeliharaan & riwayat perawatan aset - butuh 1x inventaris yang
+    sudah ada.
+20. Bantuan sosial dengan pembatasan akses data penerima.
+
+Akun & operasional
+21. Lupa sandi via email (butuh penyedia surel dan domain terverifikasi).
+
+Belum masuk daftar ini dan tetap di luar cakupan sampai ada keputusan
+pemilik: QR pendaftaran anggota dan cadangan otomatis ke Google Drive.
+
 
 ======================================================================
 6. SISTEM KEUANGAN DAN KAS

@@ -143,7 +143,8 @@ riwayat pemeliharaan sesuai kebutuhan. *(Belum tersedia selain laporan backup.)*
 > **Status implementasi per §5.** Tabel `organization_units` sudah menyimpan `institution_type`
 > dengan 16 nilai (MASJID, MUSHOLA, TPQ, TPA, LPQ_OTHER, MADRASAH_FORMAL_*, MADRASAH_DINIYAH_*,
 > PESANTREN, RT_RW, COMMUNITY, SOCIAL_ORGANIZATION). Namun **template menu dan modul per jenis
-> lembaga belum ada**: direktori `src/modules/institutions/` masih kosong, dan jenis lembaga saat ini
+> lembaga belum ada**: tidak ada direktori `src/modules/institutions/` — tugasnya kini dipegang
+> `src/modules/education/`, `finance/`, `inventory/`, dan `platform/` — dan jenis lembaga saat ini
 > hanya dipakai untuk penargetan notifikasi serta label tampilan. Isi §5 tetap berlaku sebagai
 > rancangan.
 

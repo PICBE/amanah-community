@@ -63,7 +63,7 @@ Amanah Community 是一个**多社区、多机构的渐进式 Web 应用（PWA�
 
 **一个机构，多个人；一个人，多个机构。** 每个机构都有自己的数据、管理者、活动和账目。一个人可以关联到多个机构而无需创建重复身份；监护人、学员、管理者、教师或志愿者的关系以独立访问限制的关系形式存储。母组织层级的聚合数据仅供拥有组织权限（`ORG_*`）的人员读取，并非自动面向所有单元管理者开放。
 
-**机构类型。** `institution_type` 列存储 16 个值：`MASJID`, `MUSHOLA`, `TPQ`, `TPA`, `LPQ_OTHER`, `MADRASAH_FORMAL_*`, `MADRASAH_DINIYAH_ULA/WUSTHA/ULYA`, `PESANTREN`, `RT_RW`, `COMMUNITY`, `SOCIAL_ORGANIZATION`。必须强调的是，机构类型目前仅用于**显示标签和通知推送定位**。**按机构类型划分的菜单和模块模板尚未存在** — `src/modules/institutions/` 目录仍为空。这已被列入路线图（[§7](#7-路线图与自-v10-以来的变更)）。
+**机构类型。** `institution_type` 列存储 16 个值：`MASJID`, `MUSHOLA`, `TPQ`, `TPA`, `LPQ_OTHER`, `MADRASAH_FORMAL_*`, `MADRASAH_DINIYAH_ULA/WUSTHA/ULYA`, `PESANTREN`, `RT_RW`, `COMMUNITY`, `SOCIAL_ORGANIZATION`。必须强调的是，机构类型目前仅用于**显示标签和通知推送定位**。**按机构类型划分的菜单和模块模板尚未存在** — 不存在 `src/modules/institutions/` 目录；其职责由 `education/`、`finance/`、`inventory/` 和 `platform/` 承担。这已被列入路线图（[§7](#7-路线图与自-v10-以来的变更)）。
 
 **区分正规伊斯兰学校与宗教学校。** 正规 school (MADRASAH_FORMAL) 与宗教 school (MADRASAH_DINIYAH) 被有意区分，以免日后自动合并菜单和数据模板。
 
@@ -98,6 +98,9 @@ Amanah Community 是一个**多社区、多机构的渐进式 Web 应用（PWA�
 | --- | --- | --- | --- |
 | 平台通知与组织广播 | 平台员工 (`platform:*`)、机构管理者 | 部分实现 — Web Push (VAPID) 推送**未经 Cloudflare 生产环境测试**；仅订阅、发送日志和接收者过滤经过验证 | `src/modules/notifications/webpush.js`, `src/modules/notifications/platformMaintenanceService.js`, `tests/integration/notifikasi-platform.test.js` |
 | 首页 / 按角色摘要 | 所有人 | 部分实现 — PWA 外壳和按角色菜单存在；日程/现金挂件尚不存在 | `public/index.html`, `public/src/app.js`, `tests/e2e/captura-dasbor.mjs` |
+| 现金/财务引擎 | 每单位 `finance:*` | 部分实现 — **代码、路由、迁移和面板均已存在**；尚未被任何机构使用，也没有汇总报表 | `src/modules/finance/`, `workers/index.js`（`/api/finance/*`：账户、分类、期间、设置、交易）, `migrations/0019`, `0020`, `0031`, `0032`, `0034`, `0035`, `0037`, `public/index.html` 中的 `finance.*` 面板 |
+| 库存与设施 | 每单位 `inventory:*` | 部分实现 — **代码、路由、迁移和面板均已存在**（物品、盘点、明细、差异校验）；尚未在生产使用 | `src/modules/inventory/`, `workers/index.js`（`/api/inventory/*`：items、stocktakes）, `migrations/0021`, `0032`, `0036`, `public/src/inventory-ui.js` |
+| 教育：学员、监护人、班级、考勤、评分 | `student:*`, `class:*` | 部分实现 — **学员与班级已编码并有面板**；监护人、考勤、评分和成绩单尚不存在 | `src/modules/education/educationService.js`, `workers/index.js`（`/api/education/students`、`/api/education/classes`）, `migrations/0030`, `0038`, `0039`, `0040`, `public/src/education-ui.js` |
 
 ### 3.3 仅设计 / 未开始
 
@@ -105,11 +108,10 @@ Amanah Community 是一个**多社区、多机构的渐进式 Web 应用（PWA�
 
 | 功能 | 授权用户（计划） | 状态 | 证据 / 说明 |
 | --- | --- | --- | --- |
-| 现金/财务引擎 | `finance:view`, `finance:record`, `finance:approve` | 未开始 — 仅预置权限，无交易表和 Endpoint | `migrations/0001_sprint1_foundation.sql` |
-| 受限资金（特定用途资金） | `finance:*` | 未开始 | 依赖于现金引擎 |
+| 受限资金（特定用途资金） | `finance:*` | 未开始 | 现金引擎已存在；受限资金尚无表和流程 |
 | 瓦克夫（Waqf）物资与分发 | 仅设计 | 仅设计 | 尚无 Schema 或流程 |
 | 礼拜时间（时间表、计算方法、时区、`scheduled()`） | 所有人 | 未开始 — 仅存在 `prayer_reminders` 偏好列；无计算引擎 | `migrations/` (`notification_preferences`), `workers/index.js` |
-| 教育：TPQ / 学校 / 寄宿学校 | 仅设计 | 仅设计 | `src/modules/institutions/` 为空；受限于儿童数据保护 ([§4](#4-安全隐私与治理)) |
+| 教育中的考勤、评分与成绩单 | `attendance:*`, `assessment:*`, `report:*` | 未开始 — 权限已预置，表尚不存在 | 学员与班级已存在；见 §3.2 |
 | 通过电子邮件找回密码 | 公开 | 未开始 — 仅书面设计，无 Endpoint，无邮件服务商 | `docs/security/lupa-password.md` |
 | 注册二维码 | 仅设计 | 仅设计 | 不存在 |
 | 离线数据同步（IndexedDB / Outbox） | 所有人 | 未开始 — Service Worker 仅缓存外壳；断网时应用可显示但无法保存 | `public/sw.js` |

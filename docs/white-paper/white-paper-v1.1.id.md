@@ -93,7 +93,7 @@ oleh pemegang izin organisasi (`ORG_*`), bukan otomatis oleh semua pengurus unit
 `LPQ_OTHER`, `MADRASAH_FORMAL_*`, `MADRASAH_DINIYAH_ULA/WUSTHA/ULYA`, `PESANTREN`, `RT_RW`,
 `COMMUNITY`, `SOCIAL_ORGANIZATION`. Perlu ditegaskan: jenis lembaga saat ini dipakai untuk **label
 tampilan dan penargetan notifikasi** saja. **Template menu dan modul per jenis lembaga belum ada** —
-direktori `src/modules/institutions/` masih kosong. Itu masuk roadmap ([§7](#7-roadmap--catatan-perubahan-dari-v10)).
+direktori `src/modules/institutions/` tidak ada — tugasnya kini dipegang `education/`, `finance/`, `inventory/`, dan `platform/`. Itu masuk roadmap ([§7](#7-roadmap--catatan-perubahan-dari-v10)).
 
 **Pemisahan madrasah formal dan diniyah.** MADRASAH_FORMAL (MI, MTs, MA) dan MADRASAH_DINIYAH (Ula,
 Wustha, Ulya) sengaja dibedakan agar template menu dan data kelak tidak otomatis disamakan.
@@ -135,6 +135,9 @@ utuh atau belum terverifikasi di produksi · **Rancangan** = sudah ditulis, belu
 | --- | --- | --- | --- |
 | Notifikasi Platform & Siaran Organisasi | Staf platform (`platform:*`), pengurus lembaga | Sebagian — pengiriman Web Push (VAPID) **belum teruji di Cloudflare produksi**; yang terbukti baru langganan, log pengiriman, dan penyaringan penerima | `src/modules/notifications/webpush.js`, `src/modules/notifications/platformMaintenanceService.js`, `tests/integration/notifikasi-platform.test.js` |
 | Beranda/ringkasan per peran | Semua | Sebagian — kerangka PWA dan menu per peran ada; widget agenda/kas belum | `public/index.html`, `public/src/app.js`, `tests/e2e/captura-dasbor.mjs` |
+| Mesin Kas/Keuangan | `finance:*` per unit | Sebagian — **kode, rute, migrasi, dan panel ada**; belum pernah dipakai lembaga mana pun dan belum ada laporan agregat | `src/modules/finance/`, `workers/index.js` (`/api/finance/*`: akun, kategori, periode, pengaturan, transaksi), `migrations/0019`, `0020`, `0031`, `0032`, `0034`, `0035`, `0037`, panel `finance.*` di `public/index.html` |
+| Inventaris dan fasilitas | `inventory:*` per unit | Sebagian — **kode, rute, migrasi, dan panel ada** (barang, opname, detail, validasi selisih); belum dipakai di produksi | `src/modules/inventory/`, `workers/index.js` (`/api/inventory/*`: items, stocktakes), `migrations/0021`, `0032`, `0036`, `public/src/inventory-ui.js` |
+| Pendidikan: santri, wali, kelas, absensi, penilaian | `student:*`, `class:*` | Sebagian — **santri dan kelas sudah berkode dan berpanel**; wali santri, absensi, penilaian, dan rapor belum ada | `src/modules/education/educationService.js`, `workers/index.js` (`/api/education/students`, `/api/education/classes`), `migrations/0030`, `0038`, `0039`, `0040`, `public/src/education-ui.js` |
 
 ### 3.3 Rancangan / Belum
 
@@ -143,20 +146,21 @@ migrasi agar skema tidak perlu diubah lagi nanti — itu bukan berarti fiturnya 
 
 | Fitur | Pengguna Berizin (rencana) | Status | Bukti / Catatan |
 | --- | --- | --- | --- |
-| Mesin Kas/Keuangan | `finance:view`, `finance:record`, `finance:approve` | Belum — izin disemai, tidak ada tabel transaksi dan tidak ada endpoint; tidak ada kode yang memakai izin ini | `migrations/0001_sprint1_foundation.sql` (seed izin saja) |
-| Dana Terikat (dana dengan peruntukan khusus) | `finance:*` | Belum | Bergantung pada mesin kas |
+| Dana Terikat (dana dengan peruntukan khusus) | `finance:*` | Belum | Mesin kas sudah ada; dana terikat belum punya tabel maupun alur |
 | Wakaf Barang & Distribusi | Rancangan | Rancangan | Belum ada skema maupun alur |
 | Waktu Ibadah (jadwal sholat, metode, zona waktu, `scheduled()`) | Semua | Belum — hanya kolom preferensi `prayer_reminders`; tidak ada mesin perhitungan, tidak ada handler `scheduled()` | `migrations/` (`notification_preferences`), `workers/index.js` |
-| Pendidikan: TPQ / Madrasah / Pesantren (santri, wali, kelas, absensi, penilaian) | Rancangan | Rancangan | `src/modules/institutions/` kosong; menunggu perlindungan data anak ([§4](#4-keamanan-privasi--tata-kelola)) |
+| Absensi, penilaian, dan rapor pendidikan | `attendance:*`, `assessment:*`, `report:*` | Belum — izinnya disemai, tabelnya belum ada | Santri dan kelas sudah ada; lihat §3.2 |
 | Lupa Sandi via Email | Publik | Belum — rancangan tertulis, belum ada endpoint, belum ada penyedia surel | `docs/security/lupa-password.md` |
 | QR Pendaftaran (pendaftaran anggota lewat kode QR) | Rancangan | Rancangan | Belum ada |
 | Sinkronisasi Data Offline (IndexedDB / Outbox) | Semua | Belum — service worker hanya meng-cache *shell*; saat koneksi putus aplikasi tampil tetapi tidak dapat menyimpan perubahan | `public/sw.js` (tidak ada IndexedDB di `public/src/`) |
 | Backup otomatis Google Drive | Rancangan | Rancangan | Belum ada integrasi apa pun |
 
 > **Cara memverifikasi tabel di atas sendiri.** Status diambil dari isi repositori, bukan dari niat:
-> `ls migrations/` (15 migrasi), `ls src/modules/` (auth, backup, institutions, members,
-> notifications, organization, orgs, rbac, support), dan `grep -rl "finance:" src workers` (tidak ada
-> hasil selain seed izin).
+> `ls migrations/` (30 migrasi), `ls src/modules/` (auth, backup, education, finance, inventory,
+> members, notifications, organization, orgs, platform, rbac, support), dan
+> `grep -rl "finance:" src workers` (hasilnya `workers/index.js` — rute keuangan, bukan seed izin saja).
+> Direktori `src/modules/institutions/` yang disebut versi v1.1 awal **tidak ada**; padanannya
+> `education/`, `finance/`, `inventory/`, dan `platform/`.
 
 ---
 

@@ -794,6 +794,218 @@ seluruh model.
 
 ---
 
+## Pemeriksaan fitur vs blueprint
+
+Pemeriksaan awal atas empat sumber, **baca-saja**: roadmap (tidak disentuh —
+berkas WIP agen lain), blueprint master (boleh disentuh, tidak diubah pada
+pemeriksaan ini), white paper, dan kode aplikasi. Tidak ada satu pun berkas di
+luar dokumen ini yang diubah oleh pemeriksaan ini.
+
+Sumber yang dipakai: **blueprint §5** (menu normatif per jenis lembaga),
+**roadmap §5** (matriks status selesai/parsial/belum), **white paper §3.3**
+(dipakai justru karena diduga usang, lalu dibuktikan), dan kode — 12 modul
+backend di `src/modules/`, 49 rute unik `/api/*` di router worker, 30 migrasi
+di `migrations/`, dan 4 berkas UI di `public/src/` (`app.js`,
+`education-ui.js`, `inventory-ui.js`, `i18n.js`).
+
+Catatan awal yang memengaruhi seluruh tabel: `public/src/` **tidak** punya
+`finance-ui.js` maupun `members-ui.js`; panel keuangan dan anggota digambar di
+dalam `app.js`. Jadi "tidak ada berkas UI" bukan berarti "tidak ada fitur".
+
+### (a) Tabel perbandingan fitur
+
+Ringkasan hitungan: **8 ADA-SELESAI**, **8 ADA-PARSIAL**, **21 TIDAK ADA**.
+
+#### ADA-SELESAI (8)
+
+Ada di kode, punya rute dan panel, dan roadmap §5 mencatatnya selesai.
+
+| Fitur | Bukti di kode |
+| --- | --- |
+| Registrasi, login, ubah kata sandi, pembatas percobaan, anti-enumerasi | rute `/api/auth/*` (5), `authService`, `loginAttemptService`, migrasi `0015` |
+| Profil lembaga / unit | `/api/organization/me`, `/api/units`, formulir `unit.save` |
+| Anggota, undangan, peran per unit | `/api/organization/members`, `/roles`, `/api/units/invite`, `/api/invitations/accept`, panel `members.*` dan `orgAdmin.*` |
+| Laporan pengguna / Bantuan & Masukan | `/api/reports`, `/api/platform/reports*`, `supportReportService`, panel `support.*` dan `reports.*` |
+| Pengaturan (keamanan, notifikasi) | panel `settings.securityTitle`, `settings.notifTitle`, `/api/user/*` |
+| Backup/restore terenkripsi per organisasi | `/api/user/backup/export`, `/import`, `backupService`, migrasi `0007`/`0013` |
+| PWA shell + empat bahasa + RTL | `public/manifest.webmanifest`, `public/sw.js`, `i18n.js`, empat berkas locale |
+| Notifikasi dalam aplikasi (berskop, berlog) | `/api/user/notifications`, `/api/organization/notifications`, `/api/platform/notifications`, modul `notifications` |
+
+#### ADA-PARSIAL (8)
+
+Ada pondasinya, tetapi belum utuh atau belum pernah dipakai di produksi.
+
+| Fitur | Keadaan sebenarnya |
+| --- | --- |
+| Beranda / dashboard | kerangka dan menu per peran ada; widget agenda dan kas belum |
+| Keuangan / kas | 6 rute `/api/finance/*`, modul `finance`, migrasi `0019`–`0037`, panel `finance.*` — belum produksi; laporan agregat belum ada |
+| Inventaris | 3 rute `/api/inventory/*`, `inventory-ui.js` (barang, opname, detail, validasi selisih) — belum produksi |
+| Pendidikan: santri + kelas | 3 rute `/api/education/*`, `educationService`, `education-ui.js`, migrasi `0030`/`0038`/`0039`/`0040` — hanya dua seksi |
+| Pengumuman | hanya siaran notifikasi organisasi; tidak ada modul pengumuman berpanel |
+| Web Push (VAPID) | langganan, log pengiriman, dan penyaringan penerima terbukti; pengiriman di produksi belum teruji |
+| Waktu ibadah — kanal preferensi | hanya kolom preferensi `prayer_reminders`; mesin hisab dan handler terjadwal belum ada (lihat baris tersendiri di daftar TIDAK ADA) |
+| Peran tingkat organisasi | usulan ADR 0002; yang berjalan baru peran per unit |
+
+#### TIDAK ADA (21)
+
+Tidak ada rute, tidak ada panel, tidak ada modul.
+
+| Fitur menurut blueprint §5 | Catatan |
+| --- | --- |
+| Kegiatan / agenda / kegiatan Ramadhan | tidak ada rute maupun panel |
+| Jadwal (belajar, pelajaran, kajian, imam/khatib) | tidak ada rute maupun panel |
+| Dokumen | tidak ada rute `/api/documents`, tidak ada panel |
+| Absensi (TPQ, madrasah, diniyah, pesantren) | hanya izin `attendance:*` disemai di migrasi |
+| Penilaian | hanya izin `assessment:*` disemai |
+| Rapor | hanya izin `report:*` disemai |
+| Wali santri / wali murid | — |
+| Mata pelajaran / kitab | — |
+| Asrama, kamar, konsumsi, kesehatan (pesantren) | — |
+| Imam dan khatib, muadzin | — |
+| Pemeliharaan fasilitas | panel `maint.*` yang ada adalah pemeliharaan **platform**, bukan fasilitas |
+| Bantuan sosial, logistik, relawan, penerima bantuan | Tingkatan 4, belum dimulai |
+| Data warga / keluarga | belum dimulai |
+| Template menu per jenis lembaga | `institution_type` ada; menu dinamis per jenis belum |
+| Sinkronisasi offline (IndexedDB / outbox) | service worker hanya meng-cache shell |
+| Lupa sandi lewat surel | rute dan penyedia surel belum ada |
+| QR pendaftaran | — |
+| Backup otomatis Google Drive | tombol "Buka Google Drive" hanya tautan biasa, bukan integrasi |
+| Laporan keuangan agregat | hanya daftar transaksi, belum ada laporan |
+| Kalender akademik / kenaikan tingkat | — |
+| Jadwal sholat / mesin hisab + handler terjadwal | kanal preferensinya ada (tercatat parsial di atas), mesinnya tidak |
+
+### (b) Temuan
+
+1. **White paper §3.3 usang.** §3.3 menyebut Mesin Kas/Keuangan "Belum — izin
+   disemai, tidak ada tabel transaksi dan tidak ada endpoint", dan Pendidikan
+   "Rancangan — `src/modules/institutions/` kosong". Kenyataannya kedua modul
+   ada: rute `/api/finance/*` dan `/api/education/*`, modul `finance` dan
+   `education`, sebelas migrasi terkait, serta panel `finance.*` dan
+   `education-ui.js`. Meta-instruksi verifikasi di bawah tabel itu juga usang:
+   ia menyebut "15 migrasi" (sekarang 30) dan mendaftar `institutions` sebagai
+   modul, padahal `institutions/` tidak ada dan `education`, `finance`,
+   `inventory`, `platform` tidak disebut.
+2. **Roadmap §5 juga tertinggal satu frasa.** Ia mencatat pendidikan "skema
+   saja", padahal sudah ada layanan, rute, panel, dan empat migrasi. Sisa
+   matriksnya (keuangan/inventaris "parsial") sudah benar.
+3. **"Pengumuman" mudah disalahbaca.** Di kode, kata itu hanya berarti siaran
+   notifikasi organisasi (komentar "Kirim pengumuman ke organisasi" di router,
+   `rbacService`, `organizationService`) — bukan modul pengumuman berpanel.
+   Membaca daftar rute sepintas bisa membuat orang mengira modulnya ada.
+4. **"Pemeliharaan" juga mudah disalahbaca.** `maint.*` dan
+   `/api/platform/maintenance*` adalah pemeliharaan **platform** (staf), bukan
+   pemeliharaan fasilitas masjid yang dimaksud blueprint §5.
+
+### (c) Kandidat pekerjaan berikutnya
+
+Urut dependensi, bukan urut kepentingan.
+
+1. **Absensi + penilaian pendidikan** — izin sudah disemai, skema santri dan
+   kelas sudah ada, panel pendidikan sudah berdiri. Paling murah dari semuanya.
+2. **Modul kegiatan/agenda** — dibutuhkan beranda (widget) dan jenis lembaga
+   sosial; tidak bergantung pada modul lain.
+3. **Pengumuman sebagai modul berpanel** — pondasinya (notifikasi berskop
+   + log) sudah ada, jadi tinggal antarmuka dan penyimpanan isi.
+4. **Waktu ibadah** — butuh mesin hisab, metode, zona waktu, dan handler
+   terjadwal; paling berat dan sudah jelas lingkupnya di blueprint §9.
+
+### (d) Yang perlu keputusan pemilik
+
+- **White paper §3.1–3.3** — apakah diperbarui (memindahkan keuangan,
+  inventaris, dan pendidikan ke §3.2, memperbaiki blok verifikasi)? Menyentuh
+  empat berkas bahasa sekaligus.
+- **Roadmap §5** — apakah frasa pendidikan "skema saja" diperbarui? Berkas itu
+  WIP agen lain (batas keras 7), jadi perubahannya lewat jalur pemiliknya.
+- **Blueprint** — apakah fitur yang sudah ada perlu ditandai "sudah", supaya §5
+  tidak dibaca sebagai daftar utang penuh?
+- **Kode** — apakah butir (c) masuk ke rencana kerja sebagai pekerjaan resmi,
+  dan dalam urutan yang sama?
+
+### (e) Rekomendasi untuk roadmap §5
+
+Catatan ini **rekomendasi**, bukan perubahan. `docs/roadmap.md` tidak disentuh
+(batas keras 7 — berkas WIP agen lain); perubahannya lewat jalur pemiliknya.
+
+- **Rekomendasi untuk roadmap §5:** pendidikan "skema saja" →
+  **"kode + rute + panel, belum produksi"**. Dasarnya: `educationService.js`,
+  tiga rute `/api/education/*`, `education-ui.js`, dan migrasi `0030`, `0038`,
+  `0039`, `0040` sudah ada. Yang belum adalah wali santri, absensi, penilaian,
+  dan rapor — itu butir terpisah, bukan alasan menyebut pendidikannya "skema".
+- Sisa matriks roadmap §5 (keuangan dan inventaris "parsial") sudah sesuai
+  keadaan dan tidak perlu diubah.
+
+### (f) Daftar tugas: 21 fitur belum ada
+
+Seluruh butir di bawah berstatus **BELUM** (tidak ada rute, tidak ada panel,
+tidak ada modul). Urutannya mengikuti dependensi, bukan kepentingan: butir
+yang dibutuhkan butir lain diletakkan lebih dulu. Tanda **[P]** = prioritas
+berikutnya yang disepakati pemilik.
+
+#### Fondasi
+
+| # | Tugas | Status | Kenapa di urutan ini |
+| --- | --- | --- | --- |
+| 1 | **[P]** Sinkronisasi offline (IndexedDB / outbox) | BELUM | Modul lapangan (absensi, kegiatan) tidak bisa dipakai di lembaga bersinyal buruk tanpa ini |
+| 2 | Template menu & modul per jenis lembaga | BELUM | Gerbang semua menu di blueprint §5; butuh daftar modul aktif per unit |
+| 3 | Wali santri / wali murid (relasi anggota ke santri) | BELUM | Prasyarat absensi yang dilaporkan ke orang tua dan rapor |
+
+#### Pendidikan
+
+| # | Tugas | Status | Kenapa di urutan ini |
+| --- | --- | --- | --- |
+| 4 | **[P]** Absensi santri/siswa (harian & per mata pelajaran) | BELUM | Izin `attendance:*` sudah disemai; santri dan kelas sudah ada — paling murah |
+| 5 | **[P]** Penilaian (nilai per mata pelajaran / capaian) | BELUM | Izin `assessment:*` disemai; sepasang dengan absensi |
+| 6 | Rapor / kenaikan tingkat | BELUM | Butuh 4 dan 5 |
+| 7 | Jadwal pelajaran & kalender akademik | BELUM | Butuh 2 (template menu) dan 4 |
+| 8 | Perkembangan baca Al-Qur'an, tahsin & tahfiz | BELUM | Khusus TPQ/TPA/LPQ; butuh 4 dan 5 |
+| 9 | Data asrama, gedung/kamar, penempatan kamar | BELUM | Khusus pesantren; butuh 3 |
+| 10 | Izin keluar/pulang santri | BELUM | Khusus pesantren; butuh 3 dan 9 |
+| 11 | Konsumsi & kesehatan santri (data minimal, akses terbatas) | BELUM | Butuh 9; tunduk pada §8 (data anak) |
+
+#### Kegiatan & komunikasi
+
+| # | Tugas | Status | Kenapa di urutan ini |
+| --- | --- | --- | --- |
+| 12 | **[P]** Kegiatan / agenda (jadwal, peserta, presensi kegiatan) | BELUM | Tidak bergantung modul lain; dibutuhkan widget beranda |
+| 13 | **[P]** Pengumuman ke anggota (terbit, target per unit/kelompok usia) | BELUM | Notifikasi berskop + log sudah ada; tinggal penyimpanan isi dan panel |
+| 14 | **[P]** Waktu ibadah: mesin jadwal sholat + handler `scheduled()` | BELUM | Baru kolom preferensi; butuh 2 dan 13 untuk menyalurkan pengingat |
+| 15 | Aspirasi / laporan warga (RT/RW) | BELUM | Berbeda dari Bantuan & Masukan platform yang sudah ada |
+
+#### Keuangan lanjutan
+
+| # | Tugas | Status | Kenapa di urutan ini |
+| --- | --- | --- | --- |
+| 16 | Dana terikat (dana dengan peruntukan khusus) | BELUM | Butuh mesin kas yang sudah ada |
+| 17 | Laporan keuangan agregat lintas unit + ekspor | BELUM | Butuh 16 supaya dana terikat ikut terhitung |
+| 18 | Wakaf barang & distribusi | BELUM | Butuh 16 dan inventaris |
+
+#### Inventaris lanjutan
+
+| # | Tugas | Status | Kenapa di urutan ini |
+| --- | --- | --- | --- |
+| 19 | Pemeliharaan & riwayat perawatan aset | BELUM | Butuh inventaris yang sudah ada; `maint.*` yang ada adalah pemeliharaan platform |
+| 20 | Bantuan sosial dengan pembatasan akses data penerima | BELUM | Butuh 16 dan 17 untuk pencatatan penyaluran |
+
+#### Akun & operasional
+
+| # | Tugas | Status | Kenapa di urutan ini |
+| --- | --- | --- | --- |
+| 21 | Lupa sandi via email | BELUM | Butuh penyedia surel dan domain terverifikasi; mandiri dari modul lain |
+
+Di luar 21 butir ini dan tetap menunggu keputusan pemilik: **QR pendaftaran
+anggota** dan **cadangan otomatis ke Google Drive**. Keduanya tidak dijadwalkan
+karena nilainya belum jelas tanpa keputusan produk.
+
+### (g) Acuan
+
+Semua acuan ditulis relatif terhadap akar proyek, tanpa nomor baris:
+`Amanah_Community_Master_Blueprint_v2.1.txt` (§5, §9), `docs/roadmap.md` (§2,
+§5), `docs/white-paper/white-paper-v1.1.id.md` (§3.1–3.3, §7),
+`public/index.html`, `public/src/app.js`, `public/src/education-ui.js`,
+`public/src/inventory-ui.js`, `workers/index.js`, `src/modules/`, `migrations/`.
+
+---
+
 ## Keputusan pemilik yang menunggu
 
 Daftar ini mencatat butir yang **belum dikerjakan** dan menunggu keputusan

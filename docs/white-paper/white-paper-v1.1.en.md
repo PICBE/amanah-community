@@ -95,7 +95,9 @@ only by holders of organisation permissions (`ORG_*`), not automatically by ever
 `TPA`, `LPQ_OTHER`, `MADRASAH_FORMAL_*`, `MADRASAH_DINIYAH_ULA/WUSTHA/ULYA`, `PESANTREN`, `RT_RW`,
 `COMMUNITY`, `SOCIAL_ORGANIZATION`. It must be stressed that the institution type is currently used
 only for **display labels and notification targeting**. **Per-type menu and module templates do not
-exist yet** — the `src/modules/institutions/` directory is still empty. That is on the roadmap
+exist yet** — there is no `src/modules/institutions/` directory; its intended job is done by
+`src/modules/education/`, `finance/`, `inventory/`, and `platform/`. The templates themselves are
+still missing. That is on the roadmap
 ([§7](#7-roadmap--changes-from-v10)).
 
 **Formal and diniyah madrasahs are kept apart.** MADRASAH_FORMAL (MI, MTs, MA) and MADRASAH_DINIYAH
@@ -139,6 +141,9 @@ started** = nothing exists.
 | --- | --- | --- | --- |
 | Platform Notifications & Organisation Broadcasts | Platform staff (`platform:*`), institution officers | Partial — Web Push delivery (VAPID) is **not yet tested on Cloudflare production**; only subscription, delivery log, and recipient filtering are proven | `src/modules/notifications/webpush.js`, `src/modules/notifications/platformMaintenanceService.js`, `tests/integration/notifikasi-platform.test.js` |
 | Home / per-role summary | Everyone | Partial — PWA shell and per-role menus exist; agenda/cash widgets do not | `public/index.html`, `public/src/app.js`, `tests/e2e/captura-dasbor.mjs` |
+| Cash / Finance engine | `finance:*` per unit | Partial — **code, routes, migrations and panel exist**; never used by any institution and no aggregate report yet | `src/modules/finance/`, `workers/index.js` (`/api/finance/*`: accounts, categories, periods, settings, transactions), `migrations/0019`, `0020`, `0031`, `0032`, `0034`, `0035`, `0037`, the `finance.*` panel in `public/index.html` |
+| Inventory and facilities | `inventory:*` per unit | Partial — **code, routes, migrations and panel exist** (items, stocktakes, detail, discrepancy validation); not used in production | `src/modules/inventory/`, `workers/index.js` (`/api/inventory/*`: items, stocktakes), `migrations/0021`, `0032`, `0036`, `public/src/inventory-ui.js` |
+| Education: students, guardians, classes, attendance, grading | `student:*`, `class:*` | Partial — **students and classes are coded and have a panel**; guardians, attendance, grading and report cards do not exist | `src/modules/education/educationService.js`, `workers/index.js` (`/api/education/students`, `/api/education/classes`), `migrations/0030`, `0038`, `0039`, `0040`, `public/src/education-ui.js` |
 
 ### 3.3 Design only / Not started
 
@@ -147,20 +152,22 @@ schema will not need to change later — that does not mean the feature exists.
 
 | Feature | Authorised users (planned) | Status | Evidence / Notes |
 | --- | --- | --- | --- |
-| Cash / Finance engine | `finance:view`, `finance:record`, `finance:approve` | Not started — permissions seeded, no transaction table and no endpoint; no code uses these permissions | `migrations/0001_sprint1_foundation.sql` (permission seed only) |
-| Restricted Funds (funds with a dedicated purpose) | `finance:*` | Not started | Depends on the cash engine |
+| Restricted Funds (funds with a dedicated purpose) | `finance:*` | Not started | The cash engine exists; restricted funds have no table and no flow yet |
 | Endowment goods (Waqf) & distribution | Design only | Design only | No schema and no flow yet |
 | Prayer Times (schedule, method, time zone, `scheduled()`) | Everyone | Not started — only the `prayer_reminders` preference column exists; no calculation engine and no `scheduled()` handler | `migrations/` (`notification_preferences`), `workers/index.js` |
-| Education: TPQ / Madrasah / Pesantren (students, guardians, classes, attendance, grading) | Design only | Design only | `src/modules/institutions/` is empty; blocked by child data protection ([§4](#4-security-privacy--governance)) |
+| Attendance, grading and report cards in education | `attendance:*`, `assessment:*`, `report:*` | Not started — permissions seeded, tables missing | Students and classes already exist; see §3.2 |
 | Forgot Password via Email | Public | Not started — written design only, no endpoint, no e-mail provider | `docs/security/lupa-password.md` |
 | Registration QR (member sign-up via QR code) | Design only | Design only | Does not exist |
 | Offline Data Sync (IndexedDB / Outbox) | Everyone | Not started — the service worker only caches the shell; while offline the app renders but cannot save changes | `public/sw.js` (no IndexedDB in `public/src/`) |
 | Automatic Google Drive backup | Design only | Design only | No integration of any kind |
 
 > **How to verify the table yourself.** The statuses come from the repository content, not from
-> intent: `ls migrations/` (15 migrations), `ls src/modules/` (auth, backup, institutions, members,
-> notifications, organization, orgs, rbac, support), and `grep -rl "finance:" src workers` (no results
-> other than the permission seed).
+> intent: `ls migrations/` (30 migrations), `ls src/modules/` (auth, backup, education, finance,
+> inventory, members, notifications, organization, orgs, platform, rbac, support), and
+> `grep -rl "finance:" src workers` (it returns `workers/index.js` — the finance routes, not the
+> permission seed alone). The `src/modules/institutions/` directory mentioned in the early v1.1
+> **does not exist**; its intended job is done by `education/`, `finance/`, `inventory/` and
+> `platform/`.
 
 ---
 
